@@ -67,6 +67,35 @@ test("TV watched updates only send watched and report missing rows", async () =>
   assert.equal(calls[0].init.headers.get("Prefer"), "return=representation");
 });
 
+test("TV deletion targets one movie and reports missing rows and failures", async () => {
+  const calls = [];
+  let result = Response.json([{ id: "movie1" }]);
+  const fetchTv = createTvFetch(
+    async (url, init) => {
+      calls.push({ url: new URL(url), init });
+      return result;
+    },
+    "https://example.supabase.co",
+    "public-key",
+  );
+
+  const deleted = await fetchTv("/api/movies/movie1", { method: "DELETE" });
+  assert.deepEqual(await deleted.json(), { success: true });
+  assert.equal(calls[0].url.searchParams.get("id"), "eq.movie1");
+  assert.equal(calls[0].url.searchParams.get("select"), "id");
+  assert.equal(calls[0].init.method, "DELETE");
+  assert.equal(calls[0].init.headers.get("Prefer"), "return=representation");
+
+  result = Response.json([]);
+  const missing = await fetchTv("/api/movies/missing", { method: "DELETE" });
+  assert.equal(missing.status, 404);
+
+  result = Response.json({ error: "Denied" }, { status: 403 });
+  const denied = await fetchTv("/api/movies/movie1", { method: "DELETE" });
+  assert.equal(denied.status, 403);
+  assert.match((await denied.json()).error, /delete/i);
+});
+
 test("TV provider requests use the edge function and propagate failures", async () => {
   const calls = [];
   const fetchTv = createTvFetch(

@@ -57,8 +57,10 @@ Each title opens as a separate page at `/tv/movie/<id>`; browser Back and
 Forward and reloading the URL are supported. A removed title shows an explicit
 notice and a way back to the collection.
 The TV detail page fills the screen; the poster fills its panel and may be
-cropped. Title and sources appear above type and year, with the watched control
-beside the trailer below the cast. Its Netflix badge
+cropped. Title and sources appear above type and year, with the trailer,
+watched control, and delete action above the cast. Deletion requires
+confirmation. The trailer is initially focused when available; otherwise focus
+starts on the watched control. Its Netflix badge
 looks up an exact Netflix title ID using the matched TMDB ID and Wikidata; when
 no unique match is available, it opens Netflix search instead. This sends the TMDB ID to
 Wikidata. On Android TV, the app tries to open Netflix first and falls back to
@@ -78,15 +80,17 @@ existing Supabase project. It does not need the Next.js server. Google sign-in
 is not implemented yet.
 
 **Important:** Until sign-in is added, anyone on the internet with the
-project's public key can read the collection and change watched status. The
+project's public key can read and delete titles and change watched status. The
 public lookup function can also consume TMDB quota. Do not deploy this version
-if that access is unacceptable.
+if that access is unacceptable. Android TV deletion removes the title but
+retains its original screenshot and stored image.
 
 To prepare Supabase:
 
 1. Apply the PostgreSQL migrations with `npx prisma migrate deploy` using the
    project's configured `DIRECT_URL`. The Android migration grants the `anon`
-   role access only to the movie fields needed by TV and to update `watched`.
+   role access to the movie fields needed by TV, to update `watched`, and to
+   delete titles.
 2. Set `TMDB_READ_ACCESS_TOKEN` as a secret in the Supabase Edge Functions
    settings. Never put the token or a Supabase secret/service-role key in the APK.
 3. Link the Supabase CLI to the project and run

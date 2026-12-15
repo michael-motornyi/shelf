@@ -1756,9 +1756,11 @@ main {
 .tv-title-row h1 {
   min-width: 0;
   margin: 0;
+  margin-left: -0.06em;
   flex: 1 1 180px;
   font-size: clamp(32px, 4vw, 52px);
   line-height: 1.08;
+  text-align: left;
 }
 
 .tv-dialog-content > .tv-eyebrow {
@@ -1773,7 +1775,8 @@ main {
   gap: 9px;
 }
 
-.tv-detail-facts > span {
+.tv-detail-facts > span,
+.tv-detail-genres span {
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 7px;
   padding: 6px 9px;
@@ -1785,6 +1788,20 @@ main {
 .tv-detail-facts .tv-rating {
   border-color: rgba(246, 202, 106, 0.35);
   color: #f6ca6a;
+}
+
+.tv-detail-genres {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.tv-detail-genres span {
+  border-color: rgba(154, 208, 182, 0.35);
+  color: #a8e7c8;
+  background: rgba(154, 208, 182, 0.08);
 }
 
 .tv-synopsis {
@@ -1799,6 +1816,7 @@ main {
   margin: 22px 0 12px;
   color: #dce2e9;
   font-size: 17px;
+  font-weight: 700;
 }
 
 .tv-cast-list {
@@ -1809,6 +1827,7 @@ main {
   gap: 20px;
   overflow-x: auto;
   padding: 10px 10px 12px;
+  scroll-padding-inline: 10px;
   scroll-snap-type: x proximity;
   list-style: none;
 }
@@ -1853,15 +1872,22 @@ main {
 .tv-detail-actions {
   margin: 22px 0;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 20px;
+}
+
+.tv-trailer {
+  min-width: 0;
+}
+
+.tv-trailer-button {
+  height: 100%;
 }
 
 .tv-trailer .tv-detail-message {
   margin: 0;
 }
 
-.tv-trailer-button,
 .tv-trailer-stop {
   min-height: 48px;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -1874,15 +1900,6 @@ main {
   background: rgba(255, 255, 255, 0.07);
   font-size: 15px;
   font-weight: 700;
-}
-
-.tv-trailer-button {
-  border-color: #9ad0b6;
-  background: #9ad0b6;
-}
-
-.tv-app .tv-trailer-button {
-  color: #0b1711;
 }
 
 .tv-trailer-overlay {
@@ -1951,29 +1968,104 @@ main {
   height: 26px;
 }
 
-.tv-watched-action {
-  width: 48px;
-  height: 48px;
+.tv-app .tv-trailer-button,
+.tv-app .tv-watched-action,
+.tv-app .tv-delete-action,
+.tv-app .tv-delete-cancel {
+  min-width: 0;
   min-height: 48px;
   border: 0;
   border-radius: 10px;
-  padding: 0;
-  margin-left: auto;
+  padding: 0 16px;
   display: inline-flex;
-  flex: 0 0 48px;
   align-items: center;
   justify-content: center;
+  gap: 9px;
   color: #0b1711;
   background: #9ad0b6;
   font-size: 16px;
-  font-weight: 750;
+  font-weight: 400;
+  line-height: 1.2;
 }
 
-.tv-watched-action svg {
-  color: #000;
+.tv-app .tv-trailer-button {
+  border: 1px solid #9ad0b6;
+  border-radius: 9px;
+  font-size: 15px;
 }
 
-.tv-watched-action:disabled {
+.tv-app .tv-icon-action {
+  width: 48px;
+  padding: 0;
+  flex: 0 0 48px;
+}
+
+.tv-watched-action {
+  margin-left: auto;
+}
+
+.tv-detail-actions button svg {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+}
+
+.tv-app .tv-delete-action {
+  color: #2b1111;
+  background: #f0a8a4;
+}
+
+.tv-app .tv-delete-cancel {
+  color: #f5f6fa;
+  background: #343c49;
+}
+
+.tv-delete-overlay {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  padding: 24px;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.75);
+}
+
+.tv-delete-confirm {
+  width: min(100%, 480px);
+  max-height: calc(100vh - 48px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 28px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  background: #222834;
+}
+
+.tv-delete-confirm h2 {
+  margin: 0 0 12px;
+  font-size: 24px;
+}
+
+.tv-delete-confirm p {
+  margin: 0 0 24px;
+  color: #c3cad4;
+  line-height: 1.5;
+}
+
+.tv-delete-confirm .tv-error {
+  color: #ffb1a9;
+}
+
+.tv-delete-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 20px;
+}
+
+.tv-watched-action:disabled,
+.tv-delete-action:disabled,
+.tv-delete-cancel:disabled {
   cursor: wait;
   opacity: 0.7;
 }

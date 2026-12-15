@@ -8,6 +8,7 @@ import {
   Play,
   Radio,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import Image from "next/image";
@@ -124,11 +125,22 @@ export default function TvInterface({
     error: boolean;
   } | null>(null);
   const [updatingWatched, setUpdatingWatched] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const detailPage = useRef<HTMLElement>(null);
+  const detailContent = useRef<HTMLDivElement>(null);
+  const initialDetailFocusPending = useRef(false);
+  const detailsReadyForFocus = useRef<string | null>(null);
   const lastViewedMovieId = useRef<string | null>(null);
   const trailerStopButton = useRef<HTMLButtonElement>(null);
   const trailerPlayButton = useRef<HTMLButtonElement>(null);
+  const watchedButton = useRef<HTMLButtonElement>(null);
+  const restoreWatchedFocus = useRef(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const cancelDeleteButton = useRef<HTMLButtonElement>(null);
+  const deleteDialog = useRef<HTMLDivElement>(null);
+  const deleteConfirmationWasOpen = useRef(false);
   const searchButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const genreDetails = useRef<HTMLDetailsElement>(null);
@@ -437,8 +449,14 @@ export default function TvInterface({
   }, [routeMovieId, selected, moviesState.status]);
 
   useEffect(() => {
+    setConfirmingDelete(false);
     if (!selectedId) return;
+    const movieId = selectedId;
 
+    initialDetailFocusPending.current = true;
+    detailsReadyForFocus.current = null;
+    if (detailPage.current) detailPage.current.scrollTop = 0;
+    if (detailContent.current) detailContent.current.scrollTop = 0;
     setDetailsState({ status: "loading" });
     setTrailerPlaying(false);
     setFilmix(undefined);
@@ -459,9 +477,12 @@ export default function TvInterface({
         if (!response.ok || data.details === undefined) {
           throw new Error(data.error || "Could not load title details.");
         }
+        if (controller.signal.aborted) return;
+        detailsReadyForFocus.current = movieId;
         setDetailsState({ status: "ready", details: data.details });
       } catch (error) {
         if (!controller.signal.aborted) {
+          detailsReadyForFocus.current = movieId;
           setDetailsState({
             status: "unavailable",
             message:
@@ -508,24 +529,42 @@ export default function TvInterface({
     void loadAvailability("uaflix", setUaflix);
 
     requestAnimationFrame(() => {
-      detailPage.current
-        ?.querySelector<HTMLElement>("[data-tv-initial-focus]")
-        ?.focus();
+      if (initialDetailFocusPending.current) {
+        watchedButton.current?.focus({ preventScroll: true });
+      }
     });
 
     return () => controller.abort();
   }, [selectedId]);
 
   useEffect(() => {
-    if (!selectedId || detailsState.status === "loading") return;
-    requestAnimationFrame(() => {
-      const focused = document.activeElement;
-      if (
-        focused instanceof HTMLElement &&
-        focused.matches(".tv-watched-action")
-      ) {
-        focused.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }
+    if (confirmingDelete && !deleting) {
+      cancelDeleteButton.current?.focus();
+    } else if (!confirmingDelete && deleteConfirmationWasOpen.current) {
+      deleteButton.current?.focus();
+    }
+    deleteConfirmationWasOpen.current = confirmingDelete;
+  }, [confirmingDelete, deleting]);
+
+  useEffect(() => {
+    if (!updatingWatched && restoreWatchedFocus.current) {
+      if (document.activeElement === document.body)
+        watchedButton.current?.focus();
+      restoreWatchedFocus.current = false;
+    }
+  }, [updatingWatched]);
+
+  useEffect(() => {
+    if (
+      !selectedId ||
+      detailsReadyForFocus.current !== selectedId ||
+      !initialDetailFocusPending.current ||
+      detailsState.status === "loading"
+    )
+      return;
+    initialDetailFocusPending.current = false;
+    (trailerPlayButton.current ?? watchedButton.current)?.focus({
+      preventScroll: true,
     });
   }, [selectedId, detailsState.status]);
 
@@ -564,7 +603,9 @@ export default function TvInterface({
   }, [selectedId, detailsState]);
 
   async function toggleWatched() {
-    if (!selected || updatingWatched) return;
+    if (!selected || updatingWatched || deleting) return;
+    restoreWatchedFocus.current =
+      document.activeElement === watchedButton.current;
     setUpdatingWatched(true);
     setActionError("");
     try {
@@ -601,6 +642,43 @@ export default function TvInterface({
     }
   }
 
+  const cancelDelete = useCallback(() => {
+    setConfirmingDelete(false);
+    setActionError("");
+  }, []);
+
+  async function deleteMovie() {
+    if (!selected || deleting || updatingWatched) return;
+    setDeleting(true);
+    setActionError("");
+    try {
+      const response = await fetch(`/api/movies/${selected.id}`, {
+        method: "DELETE",
+      });
+      const data: { success?: boolean; error?: string } = await response.json();
+      if (!response.ok || data.success !== true) {
+        throw new Error(data.error || "Could not delete the title.");
+      }
+      const deletedId = selected.id;
+      setMoviesState((state) =>
+        state.status === "ready"
+          ? {
+              status: "ready",
+              movies: state.movies.filter((movie) => movie.id !== deletedId),
+            }
+          : state,
+      );
+      closeMovie();
+      refreshMovies.current?.();
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "Could not delete the title.",
+      );
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   useEffect(() => {
     function handleRemoteKeys(event: KeyboardEvent) {
       const isBack = ["Escape", "Backspace", "BrowserBack", "GoBack"].includes(
@@ -610,6 +688,38 @@ export default function TvInterface({
         event.preventDefault();
         setTrailerPlaying(false);
         requestAnimationFrame(() => trailerPlayButton.current?.focus());
+        return;
+      }
+
+      if (isBack && confirmingDelete) {
+        event.preventDefault();
+        if (!deleting) cancelDelete();
+        return;
+      }
+
+      if (confirmingDelete && event.key === "Tab") {
+        const buttons = Array.from(
+          deleteDialog.current?.querySelectorAll<HTMLButtonElement>(
+            "button:not(:disabled)",
+          ) ?? [],
+        );
+        if (buttons.length === 0) {
+          event.preventDefault();
+        } else if (
+          event.shiftKey &&
+          (document.activeElement === buttons[0] ||
+            !deleteDialog.current?.contains(document.activeElement))
+        ) {
+          event.preventDefault();
+          buttons[buttons.length - 1].focus();
+        } else if (
+          !event.shiftKey &&
+          (document.activeElement === buttons[buttons.length - 1] ||
+            !deleteDialog.current?.contains(document.activeElement))
+        ) {
+          event.preventDefault();
+          buttons[0].focus();
+        }
         return;
       }
 
@@ -654,7 +764,7 @@ export default function TvInterface({
       }
 
       const scope =
-        target.closest(".tv-trailer-overlay") ??
+        target.closest(".tv-delete-overlay, .tv-trailer-overlay") ??
         target.closest(".tv-details-page") ??
         root.current;
       if (!scope) return;
@@ -702,7 +812,15 @@ export default function TvInterface({
 
     document.addEventListener("keydown", handleRemoteKeys);
     return () => document.removeEventListener("keydown", handleRemoteKeys);
-  }, [searchOpen, routeMovieId, trailerPlaying, closeMovie]);
+  }, [
+    searchOpen,
+    routeMovieId,
+    trailerPlaying,
+    confirmingDelete,
+    deleting,
+    cancelDelete,
+    closeMovie,
+  ]);
 
   useEffect(() => {
     if (trailerPlaying) {
@@ -952,13 +1070,20 @@ export default function TvInterface({
           ref={detailPage}
           className="tv-details-page"
           aria-labelledby={selected ? "tv-details-title" : undefined}
+          inert={confirmingDelete}
+          onKeyDownCapture={() => {
+            initialDetailFocusPending.current = false;
+          }}
+          onPointerDownCapture={() => {
+            initialDetailFocusPending.current = false;
+          }}
         >
           {selected ? (
             <>
               <div className="tv-dialog-poster">
                 <TvPoster movie={selected} />
               </div>
-              <div className="tv-dialog-content">
+              <div ref={detailContent} className="tv-dialog-content">
                 <div className="tv-title-row">
                   <h1 id="tv-details-title">{selected.title}</h1>
                   {detailsState.status === "ready" && detailsState.details && (
@@ -987,6 +1112,10 @@ export default function TvInterface({
                 <p className="tv-eyebrow">
                   {selected.mediaType === "MOVIE" ? "MOVIE" : "TV SERIES"}
                   {selected.releaseYear ? ` · ${selected.releaseYear}` : ""}
+                  {detailsState.status === "ready" &&
+                    detailsState.details &&
+                    detailsState.details.directors.length > 0 &&
+                    ` · ${detailsState.details.directors.join(", ")}`}
                 </p>
                 {refreshError && (
                   <p className="tv-detail-message tv-error" role="alert">
@@ -1010,7 +1139,7 @@ export default function TvInterface({
                 )}
                 {detailsState.status === "ready" &&
                   (detailsState.details ? (
-                    <TvDetails details={detailsState.details} />
+                    <TvDetailsSummary details={detailsState.details} />
                   ) : (
                     <p className="tv-detail-message">
                       No matching details were found.
@@ -1037,10 +1166,11 @@ export default function TvInterface({
                     </section>
                   )}
                   <button
+                    ref={watchedButton}
                     type="button"
-                    className="tv-watched-action tv-focusable"
+                    className="tv-watched-action tv-icon-action tv-focusable"
                     data-tv-initial-focus
-                    disabled={updatingWatched}
+                    disabled={updatingWatched || deleting}
                     aria-label={
                       updatingWatched
                         ? "Saving watched status"
@@ -1059,11 +1189,28 @@ export default function TvInterface({
                       <Eye size={20} aria-hidden="true" />
                     )}
                   </button>
+                  <button
+                    ref={deleteButton}
+                    type="button"
+                    className="tv-delete-action tv-icon-action tv-focusable"
+                    disabled={updatingWatched}
+                    aria-label="Delete"
+                    title="Delete from collection"
+                    onClick={() => {
+                      setActionError("");
+                      setConfirmingDelete(true);
+                    }}
+                  >
+                    <Trash2 size={20} aria-hidden="true" />
+                  </button>
                 </div>
-                {actionError && (
+                {actionError && !confirmingDelete && (
                   <p className="tv-detail-message tv-error" role="alert">
                     {actionError}
                   </p>
+                )}
+                {detailsState.status === "ready" && detailsState.details && (
+                  <TvCast cast={detailsState.details.cast} />
                 )}
               </div>
             </>
@@ -1091,6 +1238,47 @@ export default function TvInterface({
             </div>
           )}
         </main>
+      )}
+      {confirmingDelete && selected && (
+        <div className="tv-delete-overlay">
+          <div
+            ref={deleteDialog}
+            className="tv-delete-confirm"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="tv-delete-title"
+            aria-describedby="tv-delete-description"
+          >
+            <h2 id="tv-delete-title">Delete from collection?</h2>
+            <p id="tv-delete-description">
+              Remove {selected.title} from your collection?
+            </p>
+            {actionError && (
+              <p className="tv-detail-message tv-error" role="alert">
+                {actionError}
+              </p>
+            )}
+            <div className="tv-delete-confirm-actions">
+              <button
+                ref={cancelDeleteButton}
+                type="button"
+                className="tv-delete-cancel tv-focusable"
+                disabled={deleting}
+                onClick={cancelDelete}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="tv-delete-action tv-focusable"
+                disabled={deleting}
+                onClick={() => void deleteMovie()}
+              >
+                {deleting ? "Deleting..." : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {trailerPlaying &&
         selected &&
@@ -1202,7 +1390,7 @@ function TvPoster({ movie }: { movie: Movie }) {
   );
 }
 
-function TvDetails({ details }: { details: TmdbDetails }) {
+function TvDetailsSummary({ details }: { details: TmdbDetails }) {
   return (
     <>
       <div className="tv-detail-facts">
@@ -1215,17 +1403,28 @@ function TvDetails({ details }: { details: TmdbDetails }) {
             {details.mediaType === "TV_SHOW" ? " / episode" : ""}
           </span>
         )}
-        {details.genres.slice(0, 3).map((genre) => (
-          <span key={genre}>{genre}</span>
-        ))}
+        {details.genres.length > 0 && (
+          <div className="tv-detail-genres">
+            {details.genres.slice(0, 3).map((genre) => (
+              <span key={genre}>{genre}</span>
+            ))}
+          </div>
+        )}
       </div>
       <p className="tv-synopsis">
         {details.synopsis || "No synopsis available."}
       </p>
+    </>
+  );
+}
+
+function TvCast({ cast }: { cast: TmdbDetails["cast"] }) {
+  return (
+    <>
       <h3 className="tv-cast-label">Cast</h3>
-      {details.cast.length > 0 ? (
+      {cast.length > 0 ? (
         <ul className="tv-cast-list">
-          {details.cast.map((person, index) => (
+          {cast.map((person, index) => (
             <li key={`${person.id}-${index}`}>
               <a
                 className="tv-focusable"

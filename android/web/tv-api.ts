@@ -96,6 +96,24 @@ export function createTvFetch(
       return Response.json({ movie: movies[0] });
     }
 
+    if (match && !match[2] && method === "DELETE") {
+      const target = new URL("/rest/v1/MovieItem", supabaseUrl);
+      target.searchParams.set("id", `eq.${decodeURIComponent(match[1])}`);
+      target.searchParams.set("select", "id");
+      headers.set("Prefer", "return=representation");
+      const response = await request(target, {
+        method: "DELETE",
+        headers,
+        signal,
+      });
+      if (!response.ok)
+        return apiError("Unable to delete the title.", response.status);
+      const movies = await response.json();
+      if (!Array.isArray(movies) || movies.length !== 1)
+        return apiError("Movie not found.", 404);
+      return Response.json({ success: true });
+    }
+
     if (match?.[2] && method === "GET") {
       const target = new URL("/functions/v1/tv-lookup", supabaseUrl);
       target.searchParams.set("id", decodeURIComponent(match[1]));
