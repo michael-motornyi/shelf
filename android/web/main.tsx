@@ -18,4 +18,6 @@ document.addEventListener("click", (event) => {
 });
 const root = document.getElementById("root");
 if (!root) throw new Error("The TV application root is missing.");
-createRoot(root).render(<TvInterface authEnabled={false} />);
+createRoot(root).render(
+  <TvInterface authEnabled={false} showDetailsCloseButton={false} />,
+);

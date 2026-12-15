@@ -101,6 +101,7 @@ gradle -p android assembleDebug
 Install `android/app/build/outputs/apk/debug/app-debug.apk` on the TV. This is a
 debug-signed APK; a distributable release requires your own signing key.
 Gradle builds the Android web assets automatically.
+On Android TV, press the remote's Back button to leave title details.
 
 #### Updating without Google Play
 

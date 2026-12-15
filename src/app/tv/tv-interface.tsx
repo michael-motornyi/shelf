@@ -87,7 +87,13 @@ const filters = [
 
 type MovieFilter = (typeof filters)[number]["value"];
 
-export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
+export default function TvInterface({
+  authEnabled,
+  showDetailsCloseButton = true,
+}: {
+  authEnabled: boolean;
+  showDetailsCloseButton?: boolean;
+}) {
   const [moviesState, setMoviesState] = useState<MoviesState>({
     status: "loading",
   });
@@ -878,6 +884,7 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
               <button
                 type="button"
                 className="tv-watched-action tv-focusable"
+                data-tv-initial-focus={showDetailsCloseButton ? undefined : ""}
                 disabled={updatingWatched}
                 aria-label={
                   updatingWatched
@@ -898,15 +905,17 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
                 )}
               </button>
             </div>
-            <button
-              type="button"
-              className="tv-dialog-close tv-focusable"
-              data-tv-initial-focus
-              aria-label="Close details"
-              onClick={() => setSelected(null)}
-            >
-              <X size={25} aria-hidden="true" />
-            </button>
+            {showDetailsCloseButton && (
+              <button
+                type="button"
+                className="tv-dialog-close tv-focusable"
+                data-tv-initial-focus
+                aria-label="Close details"
+                onClick={() => setSelected(null)}
+              >
+                <X size={25} aria-hidden="true" />
+              </button>
+            )}
             <div className="tv-dialog-poster">
               <TvPoster movie={selected} />
             </div>
