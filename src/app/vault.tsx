@@ -67,7 +67,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
   );
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [mediaType, setMediaType] = useState("");
-  const [availableOnly, setAvailableOnly] = useState(true);
+  const [availableOnly, setAvailableOnly] = useState(false);
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
   const [selected, setSelected] = useState<Movie | null>(null);
   const [uploading, setUploading] = useState(false);
