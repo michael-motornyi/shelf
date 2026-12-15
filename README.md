@@ -63,8 +63,9 @@ confirmation. The trailer is initially focused when available; otherwise focus
 starts on the watched control. Its Netflix badge
 looks up an exact Netflix title ID using the matched TMDB ID and Wikidata; when
 no unique match is available, it opens Netflix search instead. This sends the TMDB ID to
-Wikidata. On Android TV, the app tries to open Netflix first and falls back to
-a browser if no Netflix app handles the link. Netflix app support for a link,
+Wikidata. On Android TV, exact title links include Netflix TV deep-link
+parameters and restart its task; the app falls back to a browser if no Netflix
+app handles the link. Netflix app support for a link,
 regional availability, and sign-in depend on the device and Netflix.
 
 The web shelf, web TV interface, and standalone Android TV app check for

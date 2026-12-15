@@ -87,7 +87,7 @@ public class MainActivity extends Activity {
                     if ("https".equals(url.getScheme()) && "www.netflix.com".equals(url.getHost())) {
                         for (String packageName : new String[]{"com.netflix.ninja", "com.netflix.mediaclient"}) {
                             try {
-                                startActivity(new Intent(Intent.ACTION_VIEW, url).setPackage(packageName));
+                                startActivity(netflixIntent(url, packageName));
                                 return true;
                             } catch (ActivityNotFoundException error) {
                                 // Try the next Netflix app or a browser.
@@ -108,6 +108,17 @@ public class MainActivity extends Activity {
         webView.loadUrl("https://" + HOST + "/");
         updateManager = new UpdateManager(this, state);
         updateManager.checkForUpdate();
+    }
+
+    static Intent netflixIntent(Uri url, String packageName) {
+        Intent intent = new Intent(Intent.ACTION_VIEW, url).setPackage(packageName);
+        String path = url.getPath();
+        if ("com.netflix.ninja".equals(packageName) && path != null
+                && path.matches("/title/\\d{6,8}")) {
+            intent.putExtra("source", "30");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        }
+        return intent;
     }
 
     @Override
