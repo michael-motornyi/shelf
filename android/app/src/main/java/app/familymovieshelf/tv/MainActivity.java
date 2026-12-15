@@ -64,6 +64,9 @@ public class MainActivity extends Activity {
                 String path = url.getPath();
                 if (path == null || path.equals("/")) path = "/index.html";
                 if (path.contains("..")) return notFound();
+                if (request.isForMainFrame() && path.matches("^/tv/movie/[^/]+/?$")) {
+                    path = "/index.html";
+                }
                 try {
                     String mime = URLConnection.guessContentTypeFromName(path);
                     if (path.endsWith(".js")) mime = "text/javascript";

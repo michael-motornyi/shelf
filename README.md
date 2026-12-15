@@ -50,11 +50,17 @@ Open `/tv` to use the collection's TV-focused interface. It has a large-screen
 poster grid, on-demand title search, multi-select genre and source-availability
 filters, watched-status filters, title details, and watched controls. Available
 TMDB trailers play full-screen and can be closed with Back or Escape.
-The interface supports directional buttons, Select/Enter, and Back/Escape. It
-uses the same server, authentication, and collection as the regular web shelf.
-The TV detail view fills the screen. Its Netflix badge looks up an exact
-Netflix title ID using the matched TMDB ID and Wikidata; when no unique match
-is available, it opens Netflix search instead. This sends the TMDB ID to
+The interface supports directional buttons, Select/Enter, and Back/Escape.
+Press Back or Escape to leave title details. It uses the same server,
+authentication, and collection as the regular web shelf.
+Each title opens as a separate page at `/tv/movie/<id>`; browser Back and
+Forward and reloading the URL are supported. A removed title shows an explicit
+notice and a way back to the collection.
+The TV detail page fills the screen; the poster fills its panel and may be
+cropped. Title and sources appear above type and year, with the watched control
+beside the trailer below the cast. Its Netflix badge
+looks up an exact Netflix title ID using the matched TMDB ID and Wikidata; when
+no unique match is available, it opens Netflix search instead. This sends the TMDB ID to
 Wikidata. On Android TV, the app tries to open Netflix first and falls back to
 a browser if no Netflix app handles the link. Netflix app support for a link,
 regional availability, and sign-in depend on the device and Netflix.
@@ -101,7 +107,6 @@ gradle -p android assembleDebug
 Install `android/app/build/outputs/apk/debug/app-debug.apk` on the TV. This is a
 debug-signed APK; a distributable release requires your own signing key.
 Gradle builds the Android web assets automatically.
-On Android TV, press the remote's Back button to leave title details.
 
 #### Updating without Google Play
 

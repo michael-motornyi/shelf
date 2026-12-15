@@ -1699,24 +1699,28 @@ main {
   color: #ffb1a9;
 }
 
-.tv-backdrop {
-  position: fixed;
-  z-index: 20;
-  inset: 0;
-  background: #151922;
-}
-
-.tv-dialog {
+.tv-details-page {
   position: relative;
   width: 100%;
   height: 100vh;
-  padding: 0 clamp(24px, 4vw, 54px) 0 0;
+  padding: 0;
   display: grid;
   grid-template-columns: min(60vh, 600px) minmax(0, 1fr);
   align-items: stretch;
   gap: clamp(28px, 5vw, 68px);
   overflow: hidden;
   background: #151922;
+}
+
+.tv-details-status {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  color: #bac3ce;
+  text-align: center;
 }
 
 .tv-dialog-poster {
@@ -1733,44 +1737,32 @@ main {
   background: #0b0d12;
 }
 
-.tv-dialog-poster .tv-poster img {
-  object-fit: contain;
-}
-
 .tv-dialog-content {
   min-width: 0;
   height: 100%;
   overflow-y: auto;
-  padding: max(76px, 4vw) 22px 40px;
-}
-
-.tv-dialog-close {
-  position: absolute;
-  top: 18px;
-  right: 18px;
-  width: 48px;
-  height: 48px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: rgba(255, 255, 255, 0.07);
+  padding: 22px 22px 40px;
 }
 
 .tv-title-row {
-  margin-bottom: 22px;
+  margin-bottom: 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 20px;
 }
 
-.tv-title-row h2 {
+.tv-title-row h1 {
   min-width: 0;
   margin: 0;
-  flex: 1;
+  flex: 1 1 180px;
   font-size: clamp(32px, 4vw, 52px);
   line-height: 1.08;
+}
+
+.tv-dialog-content > .tv-eyebrow {
+  margin-bottom: 22px;
 }
 
 .tv-detail-facts {
@@ -1814,9 +1806,9 @@ main {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 120px;
-  gap: 16px;
+  gap: 20px;
   overflow-x: auto;
-  padding: 0 0 12px;
+  padding: 10px 10px 12px;
   scroll-snap-type: x proximity;
   list-style: none;
 }
@@ -1832,8 +1824,10 @@ main {
 
 .tv-cast-list a {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 4px;
+  border-radius: 12px;
   color: #a8e7c8;
   text-decoration: none;
 }
@@ -1843,7 +1837,7 @@ main {
   text-decoration: underline;
 }
 
-.tv-dialog .cast-photo {
+.tv-details-page .cast-photo {
   width: 120px;
   height: 180px;
   margin-bottom: 4px;
@@ -1851,13 +1845,20 @@ main {
   color: #a5aebb;
 }
 
-.tv-cast-list li > span {
+.tv-cast-list a > span {
   color: #a5aebb;
   font-size: 13px;
 }
 
-.tv-trailer {
+.tv-detail-actions {
   margin: 22px 0;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.tv-trailer .tv-detail-message {
+  margin: 0;
 }
 
 .tv-trailer-button,
@@ -1922,16 +1923,17 @@ main {
   line-height: 1.5;
 }
 
-.tv-dialog .streaming-badges {
+.tv-details-page .streaming-badges {
   position: static;
   max-width: none;
   margin: 0;
   flex: 0 0 auto;
   flex-wrap: nowrap;
+  gap: 20px;
   justify-content: flex-end;
 }
 
-.tv-dialog .streaming-badges > * {
+.tv-details-page .streaming-badges > * {
   width: 48px;
   height: 48px;
   border: 1px solid rgba(255, 255, 255, 0.18);
@@ -1939,21 +1941,14 @@ main {
   background: #222834;
 }
 
-.tv-dialog .streaming-badges a:focus-visible {
+.tv-details-page .streaming-badges a:focus-visible {
   outline: 4px solid #a8e7c8;
   outline-offset: 5px;
 }
 
-.tv-dialog .streaming-badges svg {
+.tv-details-page .streaming-badges svg {
   width: 26px;
   height: 26px;
-}
-
-.tv-watched-actions {
-  position: absolute;
-  top: 18px;
-  right: 76px;
-  display: flex;
 }
 
 .tv-watched-action {
@@ -1963,7 +1958,9 @@ main {
   border: 0;
   border-radius: 10px;
   padding: 0;
+  margin-left: auto;
   display: inline-flex;
+  flex: 0 0 48px;
   align-items: center;
   justify-content: center;
   color: #0b1711;
@@ -1982,8 +1979,7 @@ main {
 }
 
 @media (max-width: 1200px) and (min-width: 601px) {
-  .tv-dialog {
-    padding-right: 24px;
+  .tv-details-page {
     grid-template-columns: min(60vh, 40vw) minmax(0, 1fr);
     gap: 24px;
   }
@@ -2075,8 +2071,8 @@ main {
     font-size: 15px;
   }
 
-  .tv-dialog {
-    padding: 58px 20px 22px;
+  .tv-details-page {
+    padding: 22px 0 22px 20px;
     grid-template-columns: minmax(0, 1fr);
     gap: 22px;
     overflow-y: auto;
@@ -2088,7 +2084,7 @@ main {
 
   .tv-dialog-content {
     height: auto;
-    padding: 0;
+    padding: 0 10px 0 0;
     overflow: visible;
   }
 }

@@ -14,6 +14,7 @@ import Image from "next/image";
 import {
   type Dispatch,
   type SetStateAction,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -27,6 +28,7 @@ import type { TmdbDetails } from "@/lib/tmdb";
 import { logOut } from "../auth-actions";
 import { CastPhoto } from "../movie-info";
 import { StreamingBadges } from "../streaming-badges";
+import { tvMovieId, tvMoviePath } from "./tv-navigation";
 
 type MoviesState =
   | { status: "loading" }
@@ -89,10 +91,12 @@ type MovieFilter = (typeof filters)[number]["value"];
 
 export default function TvInterface({
   authEnabled,
-  showDetailsCloseButton = true,
+  initialMovieId,
+  collectionPath = "/tv",
 }: {
   authEnabled: boolean;
-  showDetailsCloseButton?: boolean;
+  initialMovieId?: string;
+  collectionPath?: string;
 }) {
   const [moviesState, setMoviesState] = useState<MoviesState>({
     status: "loading",
@@ -102,7 +106,9 @@ export default function TvInterface({
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [availableOnly, setAvailableOnly] = useState(false);
-  const [selected, setSelected] = useState<Movie | null>(null);
+  const [routeMovieId, setRouteMovieId] = useState<string | null>(
+    initialMovieId ?? null,
+  );
   const [catalog, setCatalog] = useState<CatalogState>({});
   const [detailsState, setDetailsState] = useState<DetailsState>({
     status: "loading",
@@ -119,8 +125,8 @@ export default function TvInterface({
   } | null>(null);
   const [updatingWatched, setUpdatingWatched] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const dialog = useRef<HTMLDivElement>(null);
-  const previouslyFocused = useRef<HTMLElement | null>(null);
+  const detailPage = useRef<HTMLElement>(null);
+  const lastViewedMovieId = useRef<string | null>(null);
   const trailerStopButton = useRef<HTMLButtonElement>(null);
   const trailerPlayButton = useRef<HTMLButtonElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -131,6 +137,7 @@ export default function TvInterface({
   const refreshMovies = useRef<(() => void) | null>(null);
 
   const movies = moviesState.status === "ready" ? moviesState.movies : [];
+  const selected = movies.find((movie) => movie.id === routeMovieId) ?? null;
   const moviesRef = useRef(movies);
   moviesRef.current = movies;
   const movieIds = movies.map((movie) => movie.id).join(",");
@@ -203,11 +210,6 @@ export default function TvInterface({
     const watcher = watchMovieCollection(
       (items) => {
         setMoviesState({ status: "ready", movies: items });
-        setSelected((current) =>
-          current
-            ? (items.find((movie) => movie.id === current.id) ?? null)
-            : null,
-        );
         setRefreshError("");
       },
       (message) => {
@@ -223,6 +225,55 @@ export default function TvInterface({
       watcher.stop();
     };
   }, []);
+
+  useEffect(() => {
+    function syncLocation() {
+      setRouteMovieId(tvMovieId(window.location.pathname));
+      setTrailerPlaying(false);
+    }
+    syncLocation();
+    window.addEventListener("popstate", syncLocation);
+    return () => window.removeEventListener("popstate", syncLocation);
+  }, []);
+
+  function openMovie(movie: Movie) {
+    lastViewedMovieId.current = movie.id;
+    window.history.pushState(
+      { shelfTvDetails: true },
+      "",
+      tvMoviePath(movie.id),
+    );
+    setRouteMovieId(movie.id);
+  }
+
+  const closeMovie = useCallback(() => {
+    if (window.history.state?.shelfTvDetails === true) {
+      window.history.back();
+    } else {
+      window.history.replaceState(null, "", collectionPath);
+      setRouteMovieId(null);
+      setTrailerPlaying(false);
+    }
+  }, [collectionPath]);
+
+  useEffect(() => {
+    if (
+      routeMovieId ||
+      moviesState.status !== "ready" ||
+      !lastViewedMovieId.current
+    )
+      return;
+    const id = lastViewedMovieId.current;
+    requestAnimationFrame(() => {
+      const card = Array.from(
+        root.current?.querySelectorAll<HTMLElement>("[data-tv-movie-id]") ?? [],
+      ).find((element) => element.dataset.tvMovieId === id);
+      (
+        card ??
+        root.current?.querySelector<HTMLElement>(".tv-filter-button.active")
+      )?.focus();
+    });
+  }, [routeMovieId, moviesState.status]);
 
   useEffect(() => {
     const currentIds = new Set(movieIds.split(","));
@@ -365,6 +416,7 @@ export default function TvInterface({
 
   useEffect(() => {
     if (
+      !routeMovieId &&
       moviesState.status === "ready" &&
       document.activeElement === document.body
     ) {
@@ -372,14 +424,20 @@ export default function TvInterface({
         ?.querySelector<HTMLElement>(".tv-filter-button.active")
         ?.focus();
     }
-  }, [moviesState.status]);
+  }, [moviesState.status, routeMovieId]);
 
   const selectedId = selected?.id;
   useEffect(() => {
-    if (!selectedId) {
-      previouslyFocused.current?.focus();
-      return;
-    }
+    if (!routeMovieId || selected || moviesState.status === "loading") return;
+    requestAnimationFrame(() => {
+      detailPage.current
+        ?.querySelector<HTMLElement>("[data-tv-initial-focus]")
+        ?.focus();
+    });
+  }, [routeMovieId, selected, moviesState.status]);
+
+  useEffect(() => {
+    if (!selectedId) return;
 
     setDetailsState({ status: "loading" });
     setTrailerPlaying(false);
@@ -450,13 +508,26 @@ export default function TvInterface({
     void loadAvailability("uaflix", setUaflix);
 
     requestAnimationFrame(() => {
-      dialog.current
+      detailPage.current
         ?.querySelector<HTMLElement>("[data-tv-initial-focus]")
         ?.focus();
     });
 
     return () => controller.abort();
   }, [selectedId]);
+
+  useEffect(() => {
+    if (!selectedId || detailsState.status === "loading") return;
+    requestAnimationFrame(() => {
+      const focused = document.activeElement;
+      if (
+        focused instanceof HTMLElement &&
+        focused.matches(".tv-watched-action")
+      ) {
+        focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+  }, [selectedId, detailsState.status]);
 
   useEffect(() => {
     setNetflixLink(null);
@@ -518,11 +589,6 @@ export default function TvInterface({
             }
           : state,
       );
-      setSelected((movie) =>
-        movie
-          ? { ...movie, watched: data.movie?.watched ?? movie.watched }
-          : null,
-      );
       refreshMovies.current?.();
     } catch (error) {
       setActionError(
@@ -554,9 +620,9 @@ export default function TvInterface({
         return;
       }
 
-      if (isBack && selected) {
+      if (isBack && routeMovieId) {
         event.preventDefault();
-        setSelected(null);
+        closeMovie();
         return;
       }
 
@@ -577,7 +643,7 @@ export default function TvInterface({
       const target = event.target;
       const isProviderLink =
         target instanceof HTMLElement &&
-        target.matches(".tv-dialog .streaming-badges a");
+        target.matches(".tv-details-page .streaming-badges a");
       if (
         !(target instanceof HTMLElement) ||
         (!target.classList.contains("tv-focusable") && !isProviderLink) ||
@@ -589,7 +655,7 @@ export default function TvInterface({
 
       const scope =
         target.closest(".tv-trailer-overlay") ??
-        target.closest(".tv-dialog") ??
+        target.closest(".tv-details-page") ??
         root.current;
       if (!scope) return;
       const source = target.getBoundingClientRect();
@@ -606,7 +672,7 @@ export default function TvInterface({
       let nearest: HTMLElement | null = null;
       let nearestScore = Number.POSITIVE_INFINITY;
       for (const candidate of scope.querySelectorAll<HTMLElement>(
-        ".tv-focusable:not(:disabled), .tv-dialog .streaming-badges a",
+        ".tv-focusable:not(:disabled), .tv-details-page .streaming-badges a",
       )) {
         if (
           candidate === target ||
@@ -636,7 +702,7 @@ export default function TvInterface({
 
     document.addEventListener("keydown", handleRemoteKeys);
     return () => document.removeEventListener("keydown", handleRemoteKeys);
-  }, [searchOpen, selected, trailerPlaying]);
+  }, [searchOpen, routeMovieId, trailerPlaying, closeMovie]);
 
   useEffect(() => {
     if (trailerPlaying) {
@@ -652,353 +718,379 @@ export default function TvInterface({
 
   return (
     <div ref={root} className="tv-app" data-tv-interface>
-      <header className="tv-header">
-        <div className="tv-header-branding">
-          <div className="tv-brand">
-            <span className="tv-brand-mark">
-              <Image src="/icon.png" alt="" width={60} height={60} />
-            </span>
-            <h1 className="tv-brand-title">Family movie shelf</h1>
-          </div>
-        </div>
-        <div className="tv-header-actions">
-          <div className="tv-search-control">
-            <button
-              ref={searchButton}
-              type="button"
-              className="tv-search-button tv-focusable"
-              aria-label={searchOpen ? "Hide title search" : "Search titles"}
-              aria-expanded={searchOpen}
-              aria-controls="tv-title-search-panel"
-              onClick={() => {
-                if (searchOpen) {
-                  setSearchOpen(false);
-                  setSearch("");
-                  requestAnimationFrame(() => searchButton.current?.focus());
-                } else {
-                  setSearchOpen(true);
-                }
-              }}
-            >
-              <Search size={21} aria-hidden="true" />
-            </button>
-            <div
-              id="tv-title-search-panel"
-              className={`tv-search-panel ${searchOpen ? "open" : ""}`}
-              aria-hidden={!searchOpen}
-            >
-              <label className="tv-search">
-                <input
-                  ref={searchInput}
-                  type="search"
-                  className="tv-focusable"
-                  aria-label="Search titles"
-                  placeholder="Search titles"
-                  value={search}
-                  disabled={!searchOpen}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </label>
-            </div>
-          </div>
-          {authEnabled && (
-            <form action={logOut}>
-              <button className="tv-signout-button tv-focusable" type="submit">
-                Sign out
-              </button>
-            </form>
-          )}
-        </div>
-      </header>
-
-      <main className="tv-main">
-        <div className="tv-control-row">
-          <nav className="tv-filter" aria-label="Filter by watched status">
-            {filters.map((item) => {
-              const count =
-                item.value === "all"
-                  ? movies.length
-                  : movies.filter(
-                      (movie) => movie.watched === (item.value === "watched"),
-                    ).length;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  className={`tv-filter-button tv-focusable ${filter === item.value ? "active" : ""}`}
-                  aria-pressed={filter === item.value}
-                  onClick={() => setFilter(item.value)}
-                >
-                  {item.label}
-                  {moviesState.status === "ready" && <span>{count}</span>}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="tv-tools">
-            <details ref={genreDetails} className="tv-genre-select">
-              <summary
-                className="tv-focusable"
-                aria-label={`Genre filters: ${selectedGenres.length > 0 ? selectedGenres.join(", ") : "All genres"}`}
-              >
-                <span>
-                  {selectedGenres.length > 0
-                    ? `Genre (${selectedGenres.length})`
-                    : "Genre"}
+      {!routeMovieId && (
+        <>
+          <header className="tv-header">
+            <div className="tv-header-branding">
+              <div className="tv-brand">
+                <span className="tv-brand-mark">
+                  <Image src="/icon.png" alt="" width={60} height={60} />
                 </span>
-                <ChevronDown size={18} aria-hidden="true" />
-              </summary>
-              <div className="tv-genre-menu">
+                <h1 className="tv-brand-title">Family movie shelf</h1>
+              </div>
+            </div>
+            <div className="tv-header-actions">
+              <div className="tv-search-control">
                 <button
+                  ref={searchButton}
                   type="button"
-                  className="tv-genre-clear tv-focusable"
-                  disabled={selectedGenres.length === 0}
-                  onClick={() => setSelectedGenres([])}
+                  className="tv-search-button tv-focusable"
+                  aria-label={
+                    searchOpen ? "Hide title search" : "Search titles"
+                  }
+                  aria-expanded={searchOpen}
+                  aria-controls="tv-title-search-panel"
+                  onClick={() => {
+                    if (searchOpen) {
+                      setSearchOpen(false);
+                      setSearch("");
+                      requestAnimationFrame(() =>
+                        searchButton.current?.focus(),
+                      );
+                    } else {
+                      setSearchOpen(true);
+                    }
+                  }}
                 >
-                  All genres
+                  <Search size={21} aria-hidden="true" />
                 </button>
-                {genres.map((genre) => (
-                  <label key={genre} className="tv-genre-option">
+                <div
+                  id="tv-title-search-panel"
+                  className={`tv-search-panel ${searchOpen ? "open" : ""}`}
+                  aria-hidden={!searchOpen}
+                >
+                  <label className="tv-search">
                     <input
-                      type="checkbox"
+                      ref={searchInput}
+                      type="search"
                       className="tv-focusable"
-                      checked={selectedGenres.includes(genre)}
-                      onChange={(event) =>
-                        setSelectedGenres((current) =>
-                          event.target.checked
-                            ? [...current, genre]
-                            : current.filter((value) => value !== genre),
-                        )
-                      }
+                      aria-label="Search titles"
+                      placeholder="Search titles"
+                      value={search}
+                      disabled={!searchOpen}
+                      onChange={(event) => setSearch(event.target.value)}
                     />
-                    {genre}
                   </label>
-                ))}
-                {genres.length === 0 && (
-                  <p>
-                    {genreLoading
-                      ? "Loading genres..."
-                      : "No genres available."}
-                  </p>
-                )}
+                </div>
               </div>
-            </details>
-            <button
-              type="button"
-              className={`tv-available-toggle tv-focusable ${availableOnly ? "active" : ""}`}
-              role="switch"
-              aria-checked={availableOnly}
-              aria-label="Show titles available in streaming sources"
-              onClick={() => setAvailableOnly((current) => !current)}
-            >
-              <Radio size={21} aria-hidden="true" />
-              <span className="tv-switch-track" aria-hidden="true">
-                <span />
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {genreLoading && movies.length > 0 && (
-          <output className="tv-filter-status">Loading genres...</output>
-        )}
-        {selectedGenres.length > 0 && genreUnavailable && (
-          <p className="tv-filter-status tv-error" role="alert">
-            Genres could not be loaded for some titles; they are excluded from
-            this filter.
-          </p>
-        )}
-        {availabilityLoading && (
-          <output className="tv-filter-status">
-            Checking availability in sources...
-          </output>
-        )}
-        {availabilityErrors.length > 0 && (
-          <p className="tv-filter-status tv-error" role="alert">
-            Some availability checks failed. Only confirmed titles are included.{" "}
-            {availabilityErrors.slice(0, 2).join(" ")}
-          </p>
-        )}
-
-        {moviesState.status === "loading" && (
-          <output className="tv-message">Loading your collection...</output>
-        )}
-        {moviesState.status === "unavailable" && (
-          <div className="tv-message tv-error" role="alert">
-            {moviesState.message}
-          </div>
-        )}
-        {moviesState.status === "ready" && refreshError && (
-          <div className="tv-message tv-error" role="alert">
-            {refreshError}
-          </div>
-        )}
-        {moviesState.status === "ready" && visibleMovies.length === 0 && (
-          <div className="tv-message">
-            {movies.length === 0
-              ? "Your collection is empty."
-              : availableOnly && availabilityLoading
-                ? "Checking availability in sources..."
-                : "No titles match these filters."}
-          </div>
-        )}
-        {moviesState.status === "ready" && visibleMovies.length > 0 && (
-          <section className="tv-grid" aria-label="Titles">
-            {visibleMovies.map((movie) => (
-              <button
-                key={movie.id}
-                type="button"
-                className="tv-card tv-focusable"
-                aria-label={`${movie.title}${movie.releaseYear ? `, ${movie.releaseYear}` : ""}${movie.watched ? ", watched" : ""}`}
-                onClick={(event) => {
-                  previouslyFocused.current = event.currentTarget;
-                  setSelected(movie);
-                }}
-              >
-                <TvPoster movie={movie} />
-                <span className="tv-card-title">{movie.title}</span>
-                <span className="tv-card-meta">
-                  {movie.releaseYear ? `${movie.releaseYear} · ` : ""}
-                  {movie.mediaType === "MOVIE" ? "Movie" : "Series"}
-                  {movie.watched && (
-                    <span className="tv-card-watched">Watched</span>
-                  )}
-                </span>
-              </button>
-            ))}
-          </section>
-        )}
-      </main>
-
-      {selected && (
-        <div className="tv-backdrop">
-          <section
-            ref={dialog}
-            className="tv-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="tv-dialog-title"
-          >
-            <div className="tv-watched-actions">
-              <button
-                type="button"
-                className="tv-watched-action tv-focusable"
-                data-tv-initial-focus={showDetailsCloseButton ? undefined : ""}
-                disabled={updatingWatched}
-                aria-label={
-                  updatingWatched
-                    ? "Saving watched status"
-                    : selected.watched
-                      ? "Mark as unwatched"
-                      : "Mark as watched"
-                }
-                title={
-                  selected.watched ? "Mark as unwatched" : "Mark as watched"
-                }
-                onClick={() => void toggleWatched()}
-              >
-                {selected.watched ? (
-                  <EyeOff size={20} aria-hidden="true" />
-                ) : (
-                  <Eye size={20} aria-hidden="true" />
-                )}
-              </button>
+              {authEnabled && (
+                <form action={logOut}>
+                  <button
+                    className="tv-signout-button tv-focusable"
+                    type="submit"
+                  >
+                    Sign out
+                  </button>
+                </form>
+              )}
             </div>
-            {showDetailsCloseButton && (
-              <button
-                type="button"
-                className="tv-dialog-close tv-focusable"
-                data-tv-initial-focus
-                aria-label="Close details"
-                onClick={() => setSelected(null)}
-              >
-                <X size={25} aria-hidden="true" />
-              </button>
-            )}
-            <div className="tv-dialog-poster">
-              <TvPoster movie={selected} />
-            </div>
-            <div className="tv-dialog-content">
-              <p className="tv-eyebrow">
-                {selected.mediaType === "MOVIE" ? "MOVIE" : "TV SERIES"}
-                {selected.releaseYear ? ` · ${selected.releaseYear}` : ""}
-              </p>
-              <div className="tv-title-row">
-                <h2 id="tv-dialog-title">{selected.title}</h2>
-                {detailsState.status === "ready" && detailsState.details && (
-                  <StreamingBadges
-                    netflixWatchUrl={
-                      detailsState.details.netflixAvailable
-                        ? (netflixLink?.url ??
-                          netflixSearchUrl(detailsState.details.title))
-                        : null
-                    }
-                    netflixLabel={
-                      netflixLink && !netflixLink.search
-                        ? "Open this title on Netflix"
-                        : "Search Netflix for this title"
-                    }
-                    filmixUrl={
-                      filmix?.status === "available" ? filmix.url : null
-                    }
-                    uaflixUrl={
-                      uaflix?.status === "available" ? uaflix.url : null
-                    }
-                    linked
-                  />
-                )}
-              </div>
-              {netflixLink?.error && (
-                <output className="tv-detail-message">
-                  Netflix title lookup failed. Netflix search will be used.
-                </output>
-              )}
-              {detailsState.status === "loading" && (
-                <output className="tv-detail-message">
-                  Loading title details...
-                </output>
-              )}
-              {detailsState.status === "unavailable" && (
-                <p className="tv-detail-message tv-error" role="alert">
-                  {detailsState.message}
-                </p>
-              )}
-              {detailsState.status === "ready" &&
-                (detailsState.details ? (
-                  <TvDetails details={detailsState.details} />
-                ) : (
-                  <p className="tv-detail-message">
-                    No matching details were found.
-                  </p>
-                ))}
-              {detailsState.status === "ready" && detailsState.details && (
-                <section className="tv-trailer" aria-label="Trailer">
-                  {detailsState.details.trailerKey ? (
+          </header>
+
+          <main className="tv-main">
+            <div className="tv-control-row">
+              <nav className="tv-filter" aria-label="Filter by watched status">
+                {filters.map((item) => {
+                  const count =
+                    item.value === "all"
+                      ? movies.length
+                      : movies.filter(
+                          (movie) =>
+                            movie.watched === (item.value === "watched"),
+                        ).length;
+                  return (
                     <button
-                      ref={trailerPlayButton}
+                      key={item.value}
                       type="button"
-                      className="tv-trailer-button tv-focusable"
-                      onClick={() => setTrailerPlaying(true)}
+                      className={`tv-filter-button tv-focusable ${filter === item.value ? "active" : ""}`}
+                      aria-pressed={filter === item.value}
+                      onClick={() => setFilter(item.value)}
                     >
-                      <Play size={20} aria-hidden="true" />
-                      Watch trailer
+                      {item.label}
+                      {moviesState.status === "ready" && <span>{count}</span>}
                     </button>
+                  );
+                })}
+              </nav>
+
+              <div className="tv-tools">
+                <details ref={genreDetails} className="tv-genre-select">
+                  <summary
+                    className="tv-focusable"
+                    aria-label={`Genre filters: ${selectedGenres.length > 0 ? selectedGenres.join(", ") : "All genres"}`}
+                  >
+                    <span>
+                      {selectedGenres.length > 0
+                        ? `Genre (${selectedGenres.length})`
+                        : "Genre"}
+                    </span>
+                    <ChevronDown size={18} aria-hidden="true" />
+                  </summary>
+                  <div className="tv-genre-menu">
+                    <button
+                      type="button"
+                      className="tv-genre-clear tv-focusable"
+                      disabled={selectedGenres.length === 0}
+                      onClick={() => setSelectedGenres([])}
+                    >
+                      All genres
+                    </button>
+                    {genres.map((genre) => (
+                      <label key={genre} className="tv-genre-option">
+                        <input
+                          type="checkbox"
+                          className="tv-focusable"
+                          checked={selectedGenres.includes(genre)}
+                          onChange={(event) =>
+                            setSelectedGenres((current) =>
+                              event.target.checked
+                                ? [...current, genre]
+                                : current.filter((value) => value !== genre),
+                            )
+                          }
+                        />
+                        {genre}
+                      </label>
+                    ))}
+                    {genres.length === 0 && (
+                      <p>
+                        {genreLoading
+                          ? "Loading genres..."
+                          : "No genres available."}
+                      </p>
+                    )}
+                  </div>
+                </details>
+                <button
+                  type="button"
+                  className={`tv-available-toggle tv-focusable ${availableOnly ? "active" : ""}`}
+                  role="switch"
+                  aria-checked={availableOnly}
+                  aria-label="Show titles available in streaming sources"
+                  onClick={() => setAvailableOnly((current) => !current)}
+                >
+                  <Radio size={21} aria-hidden="true" />
+                  <span className="tv-switch-track" aria-hidden="true">
+                    <span />
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {genreLoading && movies.length > 0 && (
+              <output className="tv-filter-status">Loading genres...</output>
+            )}
+            {selectedGenres.length > 0 && genreUnavailable && (
+              <p className="tv-filter-status tv-error" role="alert">
+                Genres could not be loaded for some titles; they are excluded
+                from this filter.
+              </p>
+            )}
+            {availabilityLoading && (
+              <output className="tv-filter-status">
+                Checking availability in sources...
+              </output>
+            )}
+            {availabilityErrors.length > 0 && (
+              <p className="tv-filter-status tv-error" role="alert">
+                Some availability checks failed. Only confirmed titles are
+                included. {availabilityErrors.slice(0, 2).join(" ")}
+              </p>
+            )}
+
+            {moviesState.status === "loading" && (
+              <output className="tv-message">Loading your collection...</output>
+            )}
+            {moviesState.status === "unavailable" && (
+              <div className="tv-message tv-error" role="alert">
+                {moviesState.message}
+              </div>
+            )}
+            {moviesState.status === "ready" && refreshError && (
+              <div className="tv-message tv-error" role="alert">
+                {refreshError}
+              </div>
+            )}
+            {moviesState.status === "ready" && visibleMovies.length === 0 && (
+              <div className="tv-message">
+                {movies.length === 0
+                  ? "Your collection is empty."
+                  : availableOnly && availabilityLoading
+                    ? "Checking availability in sources..."
+                    : "No titles match these filters."}
+              </div>
+            )}
+            {moviesState.status === "ready" && visibleMovies.length > 0 && (
+              <section className="tv-grid" aria-label="Titles">
+                {visibleMovies.map((movie) => (
+                  <button
+                    key={movie.id}
+                    type="button"
+                    className="tv-card tv-focusable"
+                    data-tv-movie-id={movie.id}
+                    aria-label={`${movie.title}${movie.releaseYear ? `, ${movie.releaseYear}` : ""}${movie.watched ? ", watched" : ""}`}
+                    onClick={() => openMovie(movie)}
+                  >
+                    <TvPoster movie={movie} />
+                    <span className="tv-card-title">{movie.title}</span>
+                    <span className="tv-card-meta">
+                      {movie.releaseYear ? `${movie.releaseYear} · ` : ""}
+                      {movie.mediaType === "MOVIE" ? "Movie" : "Series"}
+                      {movie.watched && (
+                        <span className="tv-card-watched">Watched</span>
+                      )}
+                    </span>
+                  </button>
+                ))}
+              </section>
+            )}
+          </main>
+        </>
+      )}
+
+      {routeMovieId && (
+        <main
+          ref={detailPage}
+          className="tv-details-page"
+          aria-labelledby={selected ? "tv-details-title" : undefined}
+        >
+          {selected ? (
+            <>
+              <div className="tv-dialog-poster">
+                <TvPoster movie={selected} />
+              </div>
+              <div className="tv-dialog-content">
+                <div className="tv-title-row">
+                  <h1 id="tv-details-title">{selected.title}</h1>
+                  {detailsState.status === "ready" && detailsState.details && (
+                    <StreamingBadges
+                      netflixWatchUrl={
+                        detailsState.details.netflixAvailable
+                          ? (netflixLink?.url ??
+                            netflixSearchUrl(detailsState.details.title))
+                          : null
+                      }
+                      netflixLabel={
+                        netflixLink && !netflixLink.search
+                          ? "Open this title on Netflix"
+                          : "Search Netflix for this title"
+                      }
+                      filmixUrl={
+                        filmix?.status === "available" ? filmix.url : null
+                      }
+                      uaflixUrl={
+                        uaflix?.status === "available" ? uaflix.url : null
+                      }
+                      linked
+                    />
+                  )}
+                </div>
+                <p className="tv-eyebrow">
+                  {selected.mediaType === "MOVIE" ? "MOVIE" : "TV SERIES"}
+                  {selected.releaseYear ? ` · ${selected.releaseYear}` : ""}
+                </p>
+                {refreshError && (
+                  <p className="tv-detail-message tv-error" role="alert">
+                    {refreshError}
+                  </p>
+                )}
+                {netflixLink?.error && (
+                  <output className="tv-detail-message">
+                    Netflix title lookup failed. Netflix search will be used.
+                  </output>
+                )}
+                {detailsState.status === "loading" && (
+                  <output className="tv-detail-message">
+                    Loading title details...
+                  </output>
+                )}
+                {detailsState.status === "unavailable" && (
+                  <p className="tv-detail-message tv-error" role="alert">
+                    {detailsState.message}
+                  </p>
+                )}
+                {detailsState.status === "ready" &&
+                  (detailsState.details ? (
+                    <TvDetails details={detailsState.details} />
                   ) : (
                     <p className="tv-detail-message">
-                      No trailer found on TMDB.
+                      No matching details were found.
                     </p>
+                  ))}
+                <div className="tv-detail-actions">
+                  {detailsState.status === "ready" && detailsState.details && (
+                    <section className="tv-trailer" aria-label="Trailer">
+                      {detailsState.details.trailerKey ? (
+                        <button
+                          ref={trailerPlayButton}
+                          type="button"
+                          className="tv-trailer-button tv-focusable"
+                          onClick={() => setTrailerPlaying(true)}
+                        >
+                          <Play size={20} aria-hidden="true" />
+                          Watch trailer
+                        </button>
+                      ) : (
+                        <p className="tv-detail-message">
+                          No trailer found on TMDB.
+                        </p>
+                      )}
+                    </section>
                   )}
-                </section>
-              )}
-              {actionError && (
-                <p className="tv-detail-message tv-error" role="alert">
-                  {actionError}
-                </p>
+                  <button
+                    type="button"
+                    className="tv-watched-action tv-focusable"
+                    data-tv-initial-focus
+                    disabled={updatingWatched}
+                    aria-label={
+                      updatingWatched
+                        ? "Saving watched status"
+                        : selected.watched
+                          ? "Mark as unwatched"
+                          : "Mark as watched"
+                    }
+                    title={
+                      selected.watched ? "Mark as unwatched" : "Mark as watched"
+                    }
+                    onClick={() => void toggleWatched()}
+                  >
+                    {selected.watched ? (
+                      <EyeOff size={20} aria-hidden="true" />
+                    ) : (
+                      <Eye size={20} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                {actionError && (
+                  <p className="tv-detail-message tv-error" role="alert">
+                    {actionError}
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="tv-details-status">
+              {moviesState.status === "loading" ? (
+                <output>Loading title...</output>
+              ) : (
+                <>
+                  <p role="alert">
+                    {moviesState.status === "unavailable"
+                      ? moviesState.message
+                      : "This title is no longer in the collection."}
+                  </p>
+                  <button
+                    type="button"
+                    className="tv-filter-button tv-focusable"
+                    data-tv-initial-focus
+                    onClick={closeMovie}
+                  >
+                    Back to collection
+                  </button>
+                </>
               )}
             </div>
-          </section>
-        </div>
+          )}
+        </main>
       )}
       {trailerPlaying &&
         selected &&
@@ -1140,13 +1232,13 @@ function TvDetails({ details }: { details: TmdbDetails }) {
                 href={`https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(person.name)}&go=Go`}
                 target="_blank"
                 rel="noreferrer"
-                aria-label={person.name}
+                aria-label={`${person.name}, ${person.character || "Role unavailable"}`}
                 title={`View ${person.name} on Wikipedia (opens in a new tab)`}
               >
                 <CastPhoto name={person.name} url={person.photoUrl} />
                 <strong>{person.name}</strong>
+                <span>{person.character || "Role unavailable"}</span>
               </a>
-              <span>{person.character || "Role unavailable"}</span>
             </li>
           ))}
         </ul>

@@ -1,9 +1,6 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { getAuthorizedSession } from "@/lib/access";
-import { isAuthEnabled } from "@/lib/authorization";
-import TvInterface from "./tv-interface";
+import ProtectedTv from "./protected-tv";
 
 export const metadata: Metadata = {
   title: "Family movie shelf | TV",
@@ -16,11 +13,4 @@ export default function TvPage() {
       <ProtectedTv />
     </Suspense>
   );
-}
-
-async function ProtectedTv() {
-  const session = await getAuthorizedSession();
-  const authEnabled = isAuthEnabled();
-  if (authEnabled && !session) redirect("/login");
-  return <TvInterface authEnabled={authEnabled} />;
 }
