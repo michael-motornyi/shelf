@@ -44,6 +44,15 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## Android TV interface
+
+Open `/tv` to use the collection's TV-focused interface. It has a large-screen
+poster grid, on-demand title search, multi-select genre and source-availability
+filters, watched-status filters, title details, and watched controls. Available
+TMDB trailers play full-screen and can be closed with Back or Escape.
+The interface supports directional buttons, Select/Enter, and Back/Escape. It
+uses the same server, authentication, and collection as the regular web shelf.
+
 ### Google sign-in and access
 
 Setting `AUTH_ENABLED="false"` disables authentication.

@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Film,
   Search,
-  Sparkles,
   Star,
   Trash2,
   Upload,
@@ -347,7 +346,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
         >
           <span className="brand-mark">
-            <Sparkles size={18} />
+            <Image src="/icon.png" alt="" width={34} height={34} />
           </span>
           <span>Family movie shelf</span>
         </button>

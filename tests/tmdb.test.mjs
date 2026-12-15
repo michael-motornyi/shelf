@@ -309,7 +309,7 @@ test("loads fresh provider details and credits without relying on stored metadat
   );
   assert.equal(
     calls[1],
-    "https://api.themoviedb.org/3/movie/123?append_to_response=credits,watch/providers",
+    "https://api.themoviedb.org/3/movie/123?append_to_response=credits,watch/providers,videos",
   );
   assert.equal(details.title, "Dune");
   assert.equal(details.posterUrl, "https://image.tmdb.org/t/p/w500/cover.jpg");
@@ -326,6 +326,56 @@ test("loads fresh provider details and credits without relying on stored metadat
   assert.equal(details.rating, 8.2);
   assert.equal(details.runtime, 155);
   assert.deepEqual(details.genres, ["Adventure"]);
+  assert.equal(details.trailerKey, null);
+});
+
+test("selects an official YouTube trailer and rejects unsafe video keys", async () => {
+  const details = await findTmdbDetails(
+    movie,
+    "test-token",
+    mockDetails(
+      {
+        ...detailsResponse,
+        videos: {
+          results: [
+            {
+              key: "abcdefghijk",
+              site: "YouTube",
+              type: "Trailer",
+              official: false,
+            },
+            {
+              key: "https://evil",
+              site: "YouTube",
+              type: "Trailer",
+              official: true,
+            },
+            {
+              key: "ABCDEFGHIJK",
+              site: "YouTube",
+              type: "Trailer",
+              official: true,
+            },
+            {
+              key: "LMNOPQRSTUV",
+              site: "Vimeo",
+              type: "Trailer",
+              official: true,
+            },
+          ],
+        },
+      },
+      (url) => {
+        if (!String(url).includes("/search/")) {
+          assert.equal(
+            String(url),
+            "https://api.themoviedb.org/3/movie/123?append_to_response=credits,watch/providers,videos",
+          );
+        }
+      },
+    ),
+  );
+  assert.equal(details.trailerKey, "ABCDEFGHIJK");
 });
 
 test("maps TV creators and seasons and does not present an unrated show as rated zero", async () => {
@@ -350,7 +400,7 @@ test("maps TV creators and seasons and does not present an unrated show as rated
         if (!String(url).includes("/search/")) {
           assert.equal(
             String(url),
-            "https://api.themoviedb.org/3/tv/123?append_to_response=credits,watch/providers",
+            "https://api.themoviedb.org/3/tv/123?append_to_response=credits,watch/providers,videos",
           );
         }
       },

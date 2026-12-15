@@ -202,7 +202,7 @@ export function MovieInfo({
   );
 }
 
-function CastPhoto({ name, url }: { name: string; url: string | null }) {
+export function CastPhoto({ name, url }: { name: string; url: string | null }) {
   const [failed, setFailed] = useState(false);
 
   return (

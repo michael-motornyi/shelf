@@ -234,6 +234,12 @@ export async function findTmdbImages(
 }
 
 const NamedItemSchema = z.object({ name: z.string() });
+const VideoSchema = z.object({
+  key: z.string(),
+  official: z.boolean().optional(),
+  site: z.string(),
+  type: z.string(),
+});
 const DetailsSchema = z.object({
   id: z.number().int().positive(),
   title: z.string().optional(),
@@ -264,6 +270,11 @@ const DetailsSchema = z.object({
         .optional(),
     }),
   }),
+  videos: z
+    .object({
+      results: z.array(VideoSchema),
+    })
+    .optional(),
   credits: z.object({
     cast: z.array(
       z.object({
@@ -295,6 +306,7 @@ export type TmdbDetails = {
   rating: number | null;
   voteCount: number;
   netflixAvailable: boolean;
+  trailerKey: string | null;
   directors: string[];
   creators: string[];
   cast: {
@@ -316,7 +328,7 @@ export async function findTmdbDetails(
 
   const mediaType = movie.mediaType === "MOVIE" ? "movie" : "tv";
   const response = await request(
-    `https://api.themoviedb.org/3/${mediaType}/${match.id}?append_to_response=credits,watch/providers`,
+    `https://api.themoviedb.org/3/${mediaType}/${match.id}?append_to_response=credits,watch/providers,videos`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(10000),
@@ -328,6 +340,14 @@ export async function findTmdbDetails(
   const details = DetailsSchema.parse(await response.json());
   const title = mediaType === "movie" ? details.title : details.name;
   if (!title) throw new Error("TMDB returned details without a title.");
+  const trailers =
+    details.videos?.results.filter(
+      (video) =>
+        video.site === "YouTube" &&
+        video.type === "Trailer" &&
+        /^[A-Za-z0-9_-]{11}$/.test(video.key),
+    ) ?? [];
+  const trailer = trailers.find((video) => video.official) ?? trailers[0];
 
   return {
     title,
@@ -355,6 +375,7 @@ export async function findTmdbDetails(
       details["watch/providers"].results.UA?.flatrate?.some(
         (provider) => provider.provider_id === 8,
       ) ?? false,
+    trailerKey: trailer?.key ?? null,
     directors: [
       ...new Set(
         details.credits.crew

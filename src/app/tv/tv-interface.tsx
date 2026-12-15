@@ -1,0 +1,1093 @@
+"use client";
+
+import {
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Film,
+  Play,
+  Radio,
+  Search,
+  X,
+} from "lucide-react";
+import Image from "next/image";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { type Movie, matchesMovieFilters } from "@/lib/movie-filters";
+import type { StreamingAvailability } from "@/lib/streaming-availability";
+import type { TmdbDetails } from "@/lib/tmdb";
+import { logOut } from "../auth-actions";
+import { CastPhoto } from "../movie-info";
+import { StreamingBadges } from "../streaming-badges";
+
+type MoviesState =
+  | { status: "loading" }
+  | { status: "ready"; movies: Movie[] }
+  | { status: "unavailable"; message: string };
+
+type DetailsState =
+  | { status: "loading" }
+  | { status: "ready"; details: TmdbDetails | null }
+  | { status: "unavailable"; message: string };
+
+type PosterState =
+  | { status: "loading" }
+  | { status: "ready"; url: string | null }
+  | { status: "unavailable" };
+
+type SourceCheck =
+  | { status: "loading" }
+  | { status: "available" | "not_found" }
+  | { status: "unavailable"; message: string };
+
+type CatalogInfo = {
+  genreStatus: "loading" | "ready" | "unavailable";
+  genres: string[];
+  netflix: SourceCheck;
+  filmix: SourceCheck;
+  uaflix: SourceCheck;
+};
+
+type CatalogState = Record<string, CatalogInfo>;
+
+function emptyCatalogInfo(): CatalogInfo {
+  return {
+    genreStatus: "loading",
+    genres: [],
+    netflix: { status: "loading" },
+    filmix: { status: "loading" },
+    uaflix: { status: "loading" },
+  };
+}
+
+function updateCatalog(
+  setCatalog: Dispatch<SetStateAction<CatalogState>>,
+  id: string,
+  update: Partial<CatalogInfo>,
+) {
+  setCatalog((current) => ({
+    ...current,
+    [id]: { ...(current[id] ?? emptyCatalogInfo()), ...update },
+  }));
+}
+
+const filters = [
+  { value: "unwatched", label: "Unwatched" },
+  { value: "watched", label: "Watched" },
+  { value: "all", label: "All titles" },
+] as const;
+
+type MovieFilter = (typeof filters)[number]["value"];
+
+export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
+  const [moviesState, setMoviesState] = useState<MoviesState>({
+    status: "loading",
+  });
+  const [filter, setFilter] = useState<MovieFilter>("unwatched");
+  const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [availableOnly, setAvailableOnly] = useState(false);
+  const [selected, setSelected] = useState<Movie | null>(null);
+  const [catalog, setCatalog] = useState<CatalogState>({});
+  const [detailsState, setDetailsState] = useState<DetailsState>({
+    status: "loading",
+  });
+  const [trailerPlaying, setTrailerPlaying] = useState(false);
+  const [filmix, setFilmix] = useState<StreamingAvailability | undefined>();
+  const [uaflix, setUaflix] = useState<StreamingAvailability | undefined>();
+  const [actionError, setActionError] = useState("");
+  const [updatingWatched, setUpdatingWatched] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
+  const previouslyFocused = useRef<HTMLElement | null>(null);
+  const trailerStopButton = useRef<HTMLButtonElement>(null);
+  const trailerPlayButton = useRef<HTMLButtonElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const genreDetails = useRef<HTMLDetailsElement>(null);
+  const catalogRequests = useRef(new Set<string>());
+  const completedSourceChecks = useRef(new Set<string>());
+
+  const movies = moviesState.status === "ready" ? moviesState.movies : [];
+  const moviesRef = useRef(movies);
+  moviesRef.current = movies;
+  const movieIds = movies.map((movie) => movie.id).join(",");
+  const genres = useMemo(
+    () =>
+      [
+        ...new Set(movies.flatMap((movie) => catalog[movie.id]?.genres ?? [])),
+      ].sort((a, b) => a.localeCompare(b)),
+    [catalog, movies],
+  );
+  const matchingMovies = useMemo(() => {
+    const filters = {
+      search,
+      watched: filter,
+      genres: selectedGenres,
+      mediaType: "",
+      availableOnly: false,
+      sources: [],
+    };
+    return movies.filter((movie) =>
+      matchesMovieFilters(movie, filters, catalog[movie.id]?.genres ?? []),
+    );
+  }, [catalog, filter, movies, search, selectedGenres]);
+  const visibleMovies = useMemo(
+    () =>
+      availableOnly
+        ? matchingMovies.filter((movie) =>
+            [
+              catalog[movie.id]?.netflix,
+              catalog[movie.id]?.filmix,
+              catalog[movie.id]?.uaflix,
+            ].some((source) => source?.status === "available"),
+          )
+        : matchingMovies,
+    [availableOnly, catalog, matchingMovies],
+  );
+  const genreLoading = movies.some(
+    (movie) =>
+      !catalog[movie.id] || catalog[movie.id].genreStatus === "loading",
+  );
+  const genreUnavailable = movies.some(
+    (movie) => catalog[movie.id]?.genreStatus === "unavailable",
+  );
+  const availabilityLoading =
+    availableOnly &&
+    matchingMovies.some((movie) =>
+      [
+        catalog[movie.id]?.netflix,
+        catalog[movie.id]?.filmix,
+        catalog[movie.id]?.uaflix,
+      ].some((source) => source?.status === "loading"),
+    );
+  const availabilityErrors = availableOnly
+    ? [
+        ...new Set(
+          matchingMovies.flatMap((movie) =>
+            [
+              catalog[movie.id]?.netflix,
+              catalog[movie.id]?.filmix,
+              catalog[movie.id]?.uaflix,
+            ].flatMap((source) =>
+              source?.status === "unavailable" ? [source.message] : [],
+            ),
+          ),
+        ),
+      ]
+    : [];
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadMovies() {
+      try {
+        const response = await fetch("/api/movies?filter=all", {
+          signal: controller.signal,
+        });
+        const data: { movies?: Movie[]; error?: string } =
+          await response.json();
+        if (!response.ok || !data.movies) {
+          throw new Error(data.error || "Could not load the movie collection.");
+        }
+        setMoviesState({ status: "ready", movies: data.movies });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setMoviesState({
+            status: "unavailable",
+            message:
+              error instanceof Error
+                ? error.message
+                : "Could not load the movie collection.",
+          });
+        }
+      }
+    }
+    void loadMovies();
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const currentIds = new Set(movieIds.split(","));
+    const pending = moviesRef.current.filter((movie) => {
+      const requestId = `details:${movie.id}`;
+      return (
+        currentIds.has(movie.id) && !catalogRequests.current.has(requestId)
+      );
+    });
+    if (pending.length === 0) return;
+    const controller = new AbortController();
+
+    async function loadDetails(movie: Movie) {
+      try {
+        const response = await fetch(`/api/movies/${movie.id}/details`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        const data: { details?: TmdbDetails | null; error?: string } =
+          await response.json();
+        if (!response.ok || data.details === undefined) {
+          throw new Error(data.error || "Could not load title genres.");
+        }
+        updateCatalog(setCatalog, movie.id, {
+          genreStatus: "ready",
+          genres: data.details?.genres ?? [],
+          netflix: data.details?.netflixAvailable
+            ? { status: "available" }
+            : { status: "not_found" },
+        });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : "Could not load title genres.";
+          updateCatalog(setCatalog, movie.id, {
+            genreStatus: "unavailable",
+            netflix: { status: "unavailable", message },
+          });
+        }
+      }
+    }
+
+    for (const movie of pending) {
+      catalogRequests.current.add(`details:${movie.id}`);
+      updateCatalog(setCatalog, movie.id, emptyCatalogInfo());
+      void loadDetails(movie);
+    }
+    return () => {
+      controller.abort();
+      for (const movie of pending) {
+        catalogRequests.current.delete(`details:${movie.id}`);
+      }
+    };
+  }, [movieIds]);
+
+  useEffect(() => {
+    if (!availableOnly) return;
+    const currentIds = new Set(movieIds.split(","));
+    const pending = moviesRef.current.filter((movie) => {
+      return (
+        currentIds.has(movie.id) &&
+        (["filmix", "uaflix"] as const).some((provider) => {
+          const requestId = `${provider}:${movie.id}`;
+          return (
+            !completedSourceChecks.current.has(requestId) &&
+            !catalogRequests.current.has(requestId)
+          );
+        })
+      );
+    });
+    if (pending.length === 0) return;
+    const controller = new AbortController();
+
+    async function loadSource(
+      movie: Movie,
+      provider: "filmix" | "uaflix",
+      requestId: string,
+    ) {
+      let check: SourceCheck;
+      try {
+        const response = await fetch(`/api/movies/${movie.id}/${provider}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        const data: {
+          availability?: StreamingAvailability;
+          error?: string;
+        } = await response.json();
+        if (!response.ok || !data.availability) {
+          throw new Error(data.error || `Could not check ${provider}.`);
+        }
+        check =
+          data.availability.status === "unavailable"
+            ? data.availability
+            : { status: data.availability.status };
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        check = {
+          status: "unavailable",
+          message:
+            error instanceof Error
+              ? error.message
+              : `Could not check ${provider}.`,
+        };
+      }
+      if (controller.signal.aborted) return;
+      completedSourceChecks.current.add(requestId);
+      catalogRequests.current.delete(requestId);
+      updateCatalog(
+        setCatalog,
+        movie.id,
+        provider === "filmix" ? { filmix: check } : { uaflix: check },
+      );
+    }
+
+    for (const movie of pending) {
+      for (const provider of ["filmix", "uaflix"] as const) {
+        const requestId = `${provider}:${movie.id}`;
+        if (
+          completedSourceChecks.current.has(requestId) ||
+          catalogRequests.current.has(requestId)
+        ) {
+          continue;
+        }
+        catalogRequests.current.add(requestId);
+        void loadSource(movie, provider, requestId);
+      }
+    }
+    return () => {
+      controller.abort();
+      for (const movie of pending) {
+        for (const provider of ["filmix", "uaflix"] as const) {
+          catalogRequests.current.delete(`${provider}:${movie.id}`);
+        }
+      }
+    };
+  }, [availableOnly, movieIds]);
+
+  useEffect(() => {
+    if (
+      moviesState.status === "ready" &&
+      document.activeElement === document.body
+    ) {
+      root.current
+        ?.querySelector<HTMLElement>(".tv-filter-button.active")
+        ?.focus();
+    }
+  }, [moviesState.status]);
+
+  useEffect(() => {
+    if (!selected) {
+      previouslyFocused.current?.focus();
+      return;
+    }
+
+    setDetailsState({ status: "loading" });
+    setTrailerPlaying(false);
+    setFilmix(undefined);
+    setUaflix(undefined);
+    setActionError("");
+    const controller = new AbortController();
+    const activeMovie = selected;
+
+    async function loadDetails() {
+      try {
+        const response = await fetch(`/api/movies/${activeMovie.id}/details`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        const data: {
+          details?: TmdbDetails | null;
+          error?: string;
+        } = await response.json();
+        if (!response.ok || data.details === undefined) {
+          throw new Error(data.error || "Could not load title details.");
+        }
+        setDetailsState({ status: "ready", details: data.details });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setDetailsState({
+            status: "unavailable",
+            message:
+              error instanceof Error
+                ? error.message
+                : "Could not load title details.",
+          });
+        }
+      }
+    }
+
+    async function loadAvailability(
+      provider: "filmix" | "uaflix",
+      setAvailability: (availability: StreamingAvailability) => void,
+    ) {
+      try {
+        const response = await fetch(
+          `/api/movies/${activeMovie.id}/${provider}`,
+          { signal: controller.signal, cache: "no-store" },
+        );
+        const data: {
+          availability?: StreamingAvailability;
+          error?: string;
+        } = await response.json();
+        if (!response.ok || !data.availability) {
+          throw new Error(data.error || `Could not check ${provider}.`);
+        }
+        setAvailability(data.availability);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setAvailability({
+            status: "unavailable",
+            message:
+              error instanceof Error
+                ? error.message
+                : `Could not check ${provider}.`,
+          });
+        }
+      }
+    }
+
+    void loadDetails();
+    void loadAvailability("filmix", setFilmix);
+    void loadAvailability("uaflix", setUaflix);
+
+    requestAnimationFrame(() => {
+      dialog.current
+        ?.querySelector<HTMLElement>("[data-tv-initial-focus]")
+        ?.focus();
+    });
+
+    return () => controller.abort();
+  }, [selected]);
+
+  async function toggleWatched() {
+    if (!selected || updatingWatched) return;
+    setUpdatingWatched(true);
+    setActionError("");
+    try {
+      const response = await fetch(`/api/movies/${selected.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ watched: !selected.watched }),
+      });
+      const data: { movie?: Movie; error?: string } = await response.json();
+      if (!response.ok || !data.movie) {
+        throw new Error(data.error || "Could not update watched status.");
+      }
+      setMoviesState((state) =>
+        state.status === "ready"
+          ? {
+              status: "ready",
+              movies: state.movies.map((movie) =>
+                movie.id === selected.id
+                  ? { ...movie, watched: data.movie?.watched ?? movie.watched }
+                  : movie,
+              ),
+            }
+          : state,
+      );
+      setSelected((movie) =>
+        movie
+          ? { ...movie, watched: data.movie?.watched ?? movie.watched }
+          : null,
+      );
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : "Could not update watched status.",
+      );
+    } finally {
+      setUpdatingWatched(false);
+    }
+  }
+
+  useEffect(() => {
+    function handleRemoteKeys(event: KeyboardEvent) {
+      const isBack = ["Escape", "Backspace", "BrowserBack", "GoBack"].includes(
+        event.key,
+      );
+      if (isBack && trailerPlaying) {
+        event.preventDefault();
+        setTrailerPlaying(false);
+        requestAnimationFrame(() => trailerPlayButton.current?.focus());
+        return;
+      }
+
+      if (isBack && genreDetails.current?.open) {
+        event.preventDefault();
+        genreDetails.current.open = false;
+        genreDetails.current.querySelector("summary")?.focus();
+        return;
+      }
+
+      if (isBack && selected) {
+        event.preventDefault();
+        setSelected(null);
+        return;
+      }
+
+      if (isBack && searchOpen) {
+        event.preventDefault();
+        setSearchOpen(false);
+        setSearch("");
+        requestAnimationFrame(() => searchButton.current?.focus());
+        return;
+      }
+
+      if (
+        !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)
+      ) {
+        return;
+      }
+
+      const target = event.target;
+      const isProviderLink =
+        target instanceof HTMLElement &&
+        target.matches(".tv-dialog .streaming-badges a");
+      if (
+        !(target instanceof HTMLElement) ||
+        (!target.classList.contains("tv-focusable") && !isProviderLink) ||
+        (target instanceof HTMLInputElement && target.type === "search") ||
+        target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+
+      const scope =
+        target.closest(".tv-trailer-overlay") ??
+        target.closest(".tv-dialog") ??
+        root.current;
+      if (!scope) return;
+      const source = target.getBoundingClientRect();
+      const sourceX = source.left + source.width / 2;
+      const sourceY = source.top + source.height / 2;
+      const direction = {
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+      }[event.key];
+      if (!direction) return;
+
+      let nearest: HTMLElement | null = null;
+      let nearestScore = Number.POSITIVE_INFINITY;
+      for (const candidate of scope.querySelectorAll<HTMLElement>(
+        ".tv-focusable:not(:disabled), .tv-dialog .streaming-badges a",
+      )) {
+        if (
+          candidate === target ||
+          candidate.getAttribute("aria-disabled") === "true" ||
+          candidate.getClientRects().length === 0
+        ) {
+          continue;
+        }
+        const rect = candidate.getBoundingClientRect();
+        const deltaX = rect.left + rect.width / 2 - sourceX;
+        const deltaY = rect.top + rect.height / 2 - sourceY;
+        const forward = deltaX * direction[0] + deltaY * direction[1];
+        if (forward <= 1) continue;
+        const cross = Math.abs(deltaX * direction[1] - deltaY * direction[0]);
+        const score = forward + cross * 2;
+        if (score < nearestScore) {
+          nearest = candidate;
+          nearestScore = score;
+        }
+      }
+      if (nearest) {
+        event.preventDefault();
+        nearest.focus();
+        nearest.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    }
+
+    document.addEventListener("keydown", handleRemoteKeys);
+    return () => document.removeEventListener("keydown", handleRemoteKeys);
+  }, [searchOpen, selected, trailerPlaying]);
+
+  useEffect(() => {
+    if (trailerPlaying) {
+      requestAnimationFrame(() => trailerStopButton.current?.focus());
+    }
+  }, [trailerPlaying]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      requestAnimationFrame(() => searchInput.current?.focus());
+    }
+  }, [searchOpen]);
+
+  return (
+    <div ref={root} className="tv-app" data-tv-interface>
+      <header className="tv-header">
+        <div className="tv-header-branding">
+          <a className="tv-brand tv-focusable" href="/">
+            <span className="tv-brand-mark">
+              <Image src="/icon.png" alt="" width={60} height={60} />
+            </span>
+            <h1 className="tv-brand-title">Family movie shelf</h1>
+          </a>
+        </div>
+        <div className="tv-header-actions">
+          <div className="tv-search-control">
+            <button
+              ref={searchButton}
+              type="button"
+              className="tv-search-button tv-focusable"
+              aria-label={searchOpen ? "Hide title search" : "Search titles"}
+              aria-expanded={searchOpen}
+              aria-controls="tv-title-search-panel"
+              onClick={() => {
+                if (searchOpen) {
+                  setSearchOpen(false);
+                  setSearch("");
+                  requestAnimationFrame(() => searchButton.current?.focus());
+                } else {
+                  setSearchOpen(true);
+                }
+              }}
+            >
+              <Search size={21} aria-hidden="true" />
+            </button>
+            <div
+              id="tv-title-search-panel"
+              className={`tv-search-panel ${searchOpen ? "open" : ""}`}
+              aria-hidden={!searchOpen}
+            >
+              <label className="tv-search">
+                <input
+                  ref={searchInput}
+                  type="search"
+                  className="tv-focusable"
+                  aria-label="Search titles"
+                  placeholder="Search titles"
+                  value={search}
+                  disabled={!searchOpen}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              </label>
+            </div>
+          </div>
+          {authEnabled && (
+            <form action={logOut}>
+              <button className="tv-signout-button tv-focusable" type="submit">
+                Sign out
+              </button>
+            </form>
+          )}
+        </div>
+      </header>
+
+      <main className="tv-main">
+        <div className="tv-control-row">
+          <nav className="tv-filter" aria-label="Filter by watched status">
+            {filters.map((item) => {
+              const count =
+                item.value === "all"
+                  ? movies.length
+                  : movies.filter(
+                      (movie) => movie.watched === (item.value === "watched"),
+                    ).length;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  className={`tv-filter-button tv-focusable ${filter === item.value ? "active" : ""}`}
+                  aria-pressed={filter === item.value}
+                  onClick={() => setFilter(item.value)}
+                >
+                  {item.label}
+                  {moviesState.status === "ready" && <span>{count}</span>}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="tv-tools">
+            <details ref={genreDetails} className="tv-genre-select">
+              <summary
+                className="tv-focusable"
+                aria-label={`Genre filters: ${selectedGenres.length > 0 ? selectedGenres.join(", ") : "All genres"}`}
+              >
+                <span>
+                  {selectedGenres.length > 0
+                    ? `Genre (${selectedGenres.length})`
+                    : "Genre"}
+                </span>
+                <ChevronDown size={18} aria-hidden="true" />
+              </summary>
+              <div className="tv-genre-menu">
+                <button
+                  type="button"
+                  className="tv-genre-clear tv-focusable"
+                  disabled={selectedGenres.length === 0}
+                  onClick={() => setSelectedGenres([])}
+                >
+                  All genres
+                </button>
+                {genres.map((genre) => (
+                  <label key={genre} className="tv-genre-option">
+                    <input
+                      type="checkbox"
+                      className="tv-focusable"
+                      checked={selectedGenres.includes(genre)}
+                      onChange={(event) =>
+                        setSelectedGenres((current) =>
+                          event.target.checked
+                            ? [...current, genre]
+                            : current.filter((value) => value !== genre),
+                        )
+                      }
+                    />
+                    {genre}
+                  </label>
+                ))}
+                {genres.length === 0 && (
+                  <p>
+                    {genreLoading
+                      ? "Loading genres..."
+                      : "No genres available."}
+                  </p>
+                )}
+              </div>
+            </details>
+            <button
+              type="button"
+              className={`tv-available-toggle tv-focusable ${availableOnly ? "active" : ""}`}
+              role="switch"
+              aria-checked={availableOnly}
+              aria-label="Show titles available in streaming sources"
+              onClick={() => setAvailableOnly((current) => !current)}
+            >
+              <Radio size={21} aria-hidden="true" />
+              <span className="tv-switch-track" aria-hidden="true">
+                <span />
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {genreLoading && movies.length > 0 && (
+          <output className="tv-filter-status">Loading genres...</output>
+        )}
+        {selectedGenres.length > 0 && genreUnavailable && (
+          <p className="tv-filter-status tv-error" role="alert">
+            Genres could not be loaded for some titles; they are excluded from
+            this filter.
+          </p>
+        )}
+        {availabilityLoading && (
+          <output className="tv-filter-status">
+            Checking availability in sources...
+          </output>
+        )}
+        {availabilityErrors.length > 0 && (
+          <p className="tv-filter-status tv-error" role="alert">
+            Some availability checks failed. Only confirmed titles are included.{" "}
+            {availabilityErrors.slice(0, 2).join(" ")}
+          </p>
+        )}
+
+        {moviesState.status === "loading" && (
+          <output className="tv-message">Loading your collection...</output>
+        )}
+        {moviesState.status === "unavailable" && (
+          <div className="tv-message tv-error" role="alert">
+            {moviesState.message}
+          </div>
+        )}
+        {moviesState.status === "ready" && visibleMovies.length === 0 && (
+          <div className="tv-message">
+            {movies.length === 0
+              ? "Your collection is empty."
+              : availableOnly && availabilityLoading
+                ? "Checking availability in sources..."
+                : "No titles match these filters."}
+          </div>
+        )}
+        {moviesState.status === "ready" && visibleMovies.length > 0 && (
+          <section className="tv-grid" aria-label="Titles">
+            {visibleMovies.map((movie) => (
+              <button
+                key={movie.id}
+                type="button"
+                className="tv-card tv-focusable"
+                aria-label={`${movie.title}${movie.releaseYear ? `, ${movie.releaseYear}` : ""}${movie.watched ? ", watched" : ""}`}
+                onClick={(event) => {
+                  previouslyFocused.current = event.currentTarget;
+                  setSelected(movie);
+                }}
+              >
+                <TvPoster movie={movie} />
+                <span className="tv-card-title">{movie.title}</span>
+                <span className="tv-card-meta">
+                  {movie.releaseYear ? `${movie.releaseYear} · ` : ""}
+                  {movie.mediaType === "MOVIE" ? "Movie" : "Series"}
+                  {movie.watched && (
+                    <span className="tv-card-watched">Watched</span>
+                  )}
+                </span>
+              </button>
+            ))}
+          </section>
+        )}
+      </main>
+
+      {selected && (
+        <div className="tv-backdrop">
+          <section
+            ref={dialog}
+            className="tv-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tv-dialog-title"
+          >
+            <div className="tv-watched-actions">
+              <button
+                type="button"
+                className="tv-watched-action tv-focusable"
+                disabled={updatingWatched}
+                aria-label={
+                  updatingWatched
+                    ? "Saving watched status"
+                    : selected.watched
+                      ? "Mark as unwatched"
+                      : "Mark as watched"
+                }
+                title={
+                  selected.watched ? "Mark as unwatched" : "Mark as watched"
+                }
+                onClick={() => void toggleWatched()}
+              >
+                {selected.watched ? (
+                  <EyeOff size={20} aria-hidden="true" />
+                ) : (
+                  <Eye size={20} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            <button
+              type="button"
+              className="tv-dialog-close tv-focusable"
+              data-tv-initial-focus
+              aria-label="Close details"
+              onClick={() => setSelected(null)}
+            >
+              <X size={25} aria-hidden="true" />
+            </button>
+            <div className="tv-dialog-poster">
+              <TvPoster movie={selected} />
+            </div>
+            <div className="tv-dialog-content">
+              <p className="tv-eyebrow">
+                {selected.mediaType === "MOVIE" ? "MOVIE" : "TV SERIES"}
+                {selected.releaseYear ? ` · ${selected.releaseYear}` : ""}
+              </p>
+              <div className="tv-title-row">
+                <h2 id="tv-dialog-title">{selected.title}</h2>
+                {detailsState.status === "ready" && detailsState.details && (
+                  <StreamingBadges
+                    netflixWatchUrl={
+                      detailsState.details.netflixAvailable
+                        ? `${detailsState.details.url}/watch?locale=UA`
+                        : null
+                    }
+                    filmixUrl={
+                      filmix?.status === "available" ? filmix.url : null
+                    }
+                    uaflixUrl={
+                      uaflix?.status === "available" ? uaflix.url : null
+                    }
+                    linked
+                  />
+                )}
+              </div>
+              {detailsState.status === "loading" && (
+                <output className="tv-detail-message">
+                  Loading title details...
+                </output>
+              )}
+              {detailsState.status === "unavailable" && (
+                <p className="tv-detail-message tv-error" role="alert">
+                  {detailsState.message}
+                </p>
+              )}
+              {detailsState.status === "ready" &&
+                (detailsState.details ? (
+                  <TvDetails details={detailsState.details} />
+                ) : (
+                  <p className="tv-detail-message">
+                    No matching details were found.
+                  </p>
+                ))}
+              {detailsState.status === "ready" && detailsState.details && (
+                <section className="tv-trailer" aria-label="Trailer">
+                  {detailsState.details.trailerKey ? (
+                    <button
+                      ref={trailerPlayButton}
+                      type="button"
+                      className="tv-trailer-button tv-focusable"
+                      onClick={() => setTrailerPlaying(true)}
+                    >
+                      <Play size={20} aria-hidden="true" />
+                      Watch trailer
+                    </button>
+                  ) : (
+                    <p className="tv-detail-message">
+                      No trailer found on TMDB.
+                    </p>
+                  )}
+                </section>
+              )}
+              {actionError && (
+                <p className="tv-detail-message tv-error" role="alert">
+                  {actionError}
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+      {trailerPlaying &&
+        selected &&
+        detailsState.status === "ready" &&
+        detailsState.details?.trailerKey && (
+          <div
+            className="tv-trailer-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${selected.title} trailer`}
+          >
+            <iframe
+              className="tv-trailer-fullscreen"
+              src={`https://www.youtube-nocookie.com/embed/${detailsState.details.trailerKey}?autoplay=1&rel=0`}
+              title={`${selected.title} trailer`}
+              allow="autoplay; encrypted-media; picture-in-picture"
+              allowFullScreen
+            />
+            <button
+              ref={trailerStopButton}
+              type="button"
+              className="tv-trailer-stop tv-focusable"
+              aria-label="Close trailer and return to details"
+              onClick={() => {
+                setTrailerPlaying(false);
+                requestAnimationFrame(() => trailerPlayButton.current?.focus());
+              }}
+            >
+              <X size={20} aria-hidden="true" />
+              Back to details
+            </button>
+          </div>
+        )}
+    </div>
+  );
+}
+
+function TvPoster({ movie }: { movie: Movie }) {
+  const poster = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<PosterState>({ status: "loading" });
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    const element = poster.current;
+    if (!element) return;
+    let active = true;
+    let requested = false;
+    let observer: IntersectionObserver | undefined;
+
+    async function loadPoster() {
+      if (requested) return;
+      requested = true;
+      try {
+        const response = await fetch(`/api/movies/${movie.id}/poster`);
+        const data: { posterUrl?: string | null; error?: string } =
+          await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || "Could not load this cover.");
+        }
+        if (active) setState({ status: "ready", url: data.posterUrl ?? null });
+      } catch {
+        if (active) setState({ status: "unavailable" });
+      }
+    }
+
+    if (typeof IntersectionObserver === "undefined") {
+      void loadPoster();
+    } else {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            void loadPoster();
+            observer?.disconnect();
+          }
+        },
+        { rootMargin: "360px" },
+      );
+      observer.observe(element);
+    }
+
+    return () => {
+      active = false;
+      observer?.disconnect();
+    };
+  }, [movie.id]);
+
+  const posterUrl = state.status === "ready" ? state.url : null;
+
+  return (
+    <div ref={poster} className="tv-poster">
+      {posterUrl && !imageFailed ? (
+        <Image
+          src={posterUrl}
+          alt=""
+          fill
+          sizes="(max-width: 720px) 42vw, (max-width: 1200px) 22vw, 15vw"
+          onError={() => setImageFailed(true)}
+        />
+      ) : (
+        <span className="tv-poster-placeholder">
+          {state.status === "loading" ? (
+            <span className="tv-poster-loading" />
+          ) : (
+            <Film size={34} aria-hidden="true" />
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function TvDetails({ details }: { details: TmdbDetails }) {
+  return (
+    <>
+      <div className="tv-detail-facts">
+        {details.rating !== null && (
+          <span className="tv-rating">★ {details.rating.toFixed(1)} / 10</span>
+        )}
+        {details.runtime !== null && (
+          <span>
+            {details.runtime} min
+            {details.mediaType === "TV_SHOW" ? " / episode" : ""}
+          </span>
+        )}
+        {details.genres.slice(0, 3).map((genre) => (
+          <span key={genre}>{genre}</span>
+        ))}
+      </div>
+      <p className="tv-synopsis">
+        {details.synopsis || "No synopsis available."}
+      </p>
+      <h3 className="tv-cast-label">Cast</h3>
+      {details.cast.length > 0 ? (
+        <ul className="tv-cast-list">
+          {details.cast.map((person, index) => (
+            <li key={`${person.id}-${index}`}>
+              <a
+                className="tv-focusable"
+                href={`https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(person.name)}&go=Go`}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={person.name}
+                title={`View ${person.name} on Wikipedia (opens in a new tab)`}
+              >
+                <CastPhoto name={person.name} url={person.photoUrl} />
+                <strong>{person.name}</strong>
+              </a>
+              <span>{person.character || "Role unavailable"}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="tv-detail-message">No cast information available.</p>
+      )}
+    </>
+  );
+}
