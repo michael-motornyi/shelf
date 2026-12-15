@@ -1,0 +1,50 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum ScreenshotStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+enum MediaType {
+  MOVIE
+  TV_SHOW
+}
+
+model Screenshot {
+  id         String           @id @default(cuid())
+  imageUrl   String
+  category   String           @default("UNKNOWN")
+  status     ScreenshotStatus @default(PENDING)
+  createdAt  DateTime         @default(now())
+  movieItems MovieItem[]
+}
+
+model MovieItem {
+  id           String      @id @default(cuid())
+  screenshotId String?
+  screenshot   Screenshot? @relation(fields: [screenshotId], references: [id], onDelete: Cascade)
+  tmdbId       Int?
+  title        String
+  releaseYear  Int?
+  mediaType    MediaType
+  watched      Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+
+  @@unique([tmdbId, mediaType])
+}
+
+model TelegramUpdate {
+  id        String   @id
+  createdAt DateTime @default(now())
+}

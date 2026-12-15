@@ -1,4 +1,6 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Family movie shelf
+
+A screenshot-powered movie and TV collection built with [Next.js](https://nextjs.org).
 
 ## Getting Started
 
@@ -15,6 +17,232 @@ bun dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+
+### Google sign-in and access
+
+Authentication is temporarily disabled with `AUTH_ENABLED="false"` in `.env`.
+The vault, movie/upload APIs, and original screenshots are accessible without
+sign-in to anyone who can reach the server. Google sign-in and Sign out are
+hidden/disabled; same-origin checks for mutations remain active.
+
+To re-enable authentication, set `AUTH_ENABLED="true"` and restart Family movie shelf after
+completing the setup below. Only the exact value `false` disables protection;
+an unset flag keeps authentication enabled. When enabled, the vault, APIs, and
+original screenshots require an authorized Google account. All allowed accounts
+share the same vault; this does not create separate collections per user.
+
+1. In Google Cloud, configure the OAuth consent screen and create a **Web
+   application** OAuth client.
+2. Register `http://localhost:3000/api/auth/callback/google` as an authorized
+   redirect URI. For deployment, register the equivalent URI on your HTTPS domain.
+   If the consent screen is in testing mode, add your accounts as test users too.
+3. Generate a secret with `openssl rand -base64 32` and set these server-only
+   variables in `.env` (see `.env.example`):
+
+   ```dotenv
+   AUTH_ENABLED="true"
+   AUTH_SECRET="your-generated-secret"
+   AUTH_GOOGLE_ID="your-client-id"
+   AUTH_GOOGLE_SECRET="your-client-secret"
+   AUTH_ALLOWED_EMAILS="you@example.com,another@example.com"
+   AUTH_URL="http://localhost:3000"
+   ```
+
+4. Restart Family movie shelf and select **Continue with Google**. Only verified Google emails
+   matching the comma-separated allowlist can sign in. Matching ignores case
+   and surrounding whitespace, not aliases or domains. When auth is enabled,
+   missing configuration blocks access rather than bypassing it. Keep secrets
+   out of Git.
+
+Sessions use encrypted, HTTP-only cookies and expire after eight hours. Removing
+an email from the allowlist and restarting the server blocks its existing session
+on the next server request. Use **Sign out** to end a browser session. Mutating
+API calls also require a matching `Origin` header; set `AUTH_URL` to the canonical
+public origin when deploying behind a trusted reverse proxy.
+
+Run policy/provider tests with
+`node --experimental-strip-types --test tests/*.test.mjs`. Shared provider helpers
+use explicit `.ts` imports for this runner, permitted by the no-emit TypeScript
+configuration. After `npm run build`,
+run `node --test tests/access.integration.mjs` to check protected endpoints and
+the OAuth redirect with synthetic sessions, then
+`SHELF_TEST_AUTH_DISABLED=true node --test tests/access.integration.mjs` to check
+access with auth disabled. The integration suite starts and stops its own local
+server and does not sign in to a real Google account.
+
+Uploads live in the private root `uploads/` directory, served through a route
+that enforces authorization when auth is enabled. **Existing installations:**
+before starting the updated app,
+move `public/uploads` to `uploads` (for example, `mv public/uploads uploads` if the
+destination does not exist). Do not leave copies under `public/`; those would be
+publicly accessible. Saved screenshot URLs and database records stay unchanged.
+
+### Screenshot uploads
+
+Configure a vision-capable model in `.env`. For example, with a locally running
+Ollama:
+
+```dotenv
+VISION_API_BASE_URL="http://localhost:11434/v1"
+VISION_API_KEY="ollama"
+VISION_MODEL="qwen3-vl:2b"
+```
+
+Install the selected model with `ollama pull qwen3-vl:2b`, then restart the
+development server after changing `.env`. Upload JPEG, PNG, WebP, or GIF images
+up to 20 MB each. Processing can take time on a local model. The upload area
+shows whether each image was added, was not recognized as a movie or TV show,
+or failed. Previously failed or unrecognized uploads must be selected again.
+
+### Telegram group screenshots
+
+The optional Telegram integration adds photos and supported image documents sent
+to one group to the same shelf. It uses the screenshot vision model configured
+above. Anyone who can post in the allowed group can add items.
+
+1. Create a bot with [@BotFather](https://t.me/BotFather), copy its token into
+   `TELEGRAM_BOT_TOKEN` in `.env`, and disable its group privacy mode using
+   `/setprivacy`. Add the bot to your group. It can now receive other group
+   messages too; the shelf only processes image messages. Make sure group
+   members agree to this and to the configured vision provider receiving images.
+2. Before configuring a webhook, send a photo in the group and run the
+   following from the project directory to print chat IDs from pending updates:
+
+   ```bash
+   node --env-file=.env -e 'fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/getUpdates`).then(r => r.json()).then(d => { if (!d.ok) throw new Error(d.description); for (const u of d.result) if (u.message?.chat) console.log(u.message.chat.type, u.message.chat.id); }).catch(e => { console.error(e.message); process.exitCode = 1; })'
+   ```
+
+   Set `TELEGRAM_CHAT_ID` to your group's negative numeric ID. `getUpdates`
+   cannot be used while a webhook is active. If privacy mode was changed after
+   the bot joined, remove and re-add the bot if it does not receive messages.
+3. Generate a webhook secret with `openssl rand -hex 32`, put it in
+   `TELEGRAM_WEBHOOK_SECRET` in `.env`, and keep both secrets out of Git.
+   Run `npx prisma migrate deploy` and `npx prisma generate`, then restart
+   the app.
+4. Make the app reachable through a public **HTTPS** URL. Register the webhook,
+   substituting your public URL:
+
+   ```bash
+   SHELF_WEBHOOK_URL="https://your-domain.example/api/telegram" node --env-file=.env -e 'fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/setWebhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: process.env.SHELF_WEBHOOK_URL, secret_token: process.env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message"] }) }).then(r => r.json()).then(d => { if (!d.ok) throw new Error(d.description); console.log("Webhook registered"); }).catch(e => { console.error(e.message); process.exitCode = 1; })'
+   ```
+
+   For local development, an HTTPS tunnel can expose the running app. Keep the
+   tunnel, app, and vision provider running. Use persistent storage for the
+   SQLite database and `uploads/`; ephemeral serverless filesystems are not
+   suitable for this setup. **Before exposing the app**, enable its Google
+   sign-in as described above, or configure the tunnel/reverse proxy to expose
+   only `/api/telegram`; with auth disabled the rest of the shelf is public.
+
+The bot replies with the outcome. JPEG, PNG, WebP and GIF documents and normal
+Telegram photos up to 20 MB are supported. Telegram compresses normal photos;
+send as a file if text is difficult to recognize. The bot cannot fetch messages
+from before it joined the group. Updates are deduplicated even if Telegram retries them, but the
+best-effort reply can be lost if Telegram is unavailable. On recognition
+failure, resend the screenshot. Processing runs during the webhook request, so
+a slow local model can result in repeated processing attempts; only one result
+is saved for each Telegram update. After `npm run build`, run
+`node --test tests/telegram.integration.mjs` to test the integration with mocked
+Telegram and vision services and a temporary database.
+
+### Add by name
+
+The screenshot drop area and **Add by name** input sit side by side (stacked on
+small screens). Type at least two characters in the name input to search TMDB
+automatically after a short pause, then choose the matching movie or series from
+the inline results using its title, year, and poster. There is no separate search
+dialog or Search button. A TMDB token is
+required, as for covers. The server verifies the selected identity directly with
+TMDB and saves its ID, title, year, and type, without creating a screenshot or
+storing descriptive metadata. Re-adding the same selected TMDB title returns an
+explicit duplicate notice. Details and galleries use the chosen ID so similarly
+named titles cannot be substituted.
+
+### Movie covers
+
+Movie and TV covers come from TMDB. Obtain an API Read Access Token in your
+[TMDB API settings](https://www.themoviedb.org/settings/api), add
+`TMDB_READ_ACCESS_TOKEN="your-token"` to `.env`, and restart the server.
+Family movie shelf sends each saved title, media type, and available release year to TMDB
+when loading the vault. When several titles match in the same year, Family movie shelf uses
+the cover of a clearly more popular match; otherwise it shows a placeholder.
+Movie details show a carousel of TMDB backdrops and posters instead of the
+uploaded screenshot. Click a carousel image to open its original-resolution
+version in a full-size modal; close it with the Close button or Escape.
+Images fill the modal width without cropping. Navigation and counters overlay
+the image; the full-size viewer also supports the left and right arrow keys.
+The original upload is retained locally for processing.
+
+Details are read-only and loaded from TMDB each time the detail view opens:
+synopsis, cast and roles, directors/creators, genres, runtime, release date,
+countries, and TMDB user rating. Runtime appears below the rating.
+Type is shown as Movie or Series. A Netflix icon badge at the bottom-right of
+list covers and detail images appears only when
+TMDB/JustWatch lists a Netflix subscription option in Ukraine, linking to
+regional watch options. Availability is fetched live, not stored; no badge
+means no Netflix listing was found, not a guarantee of unavailability.
+The Netflix icon is from [Simple Icons](https://simpleicons.org/) (CC0).
+Filmix badges appear alongside Netflix on covers and detail images, linking to
+the matching Filmix title in the detail view. Checks use the public
+`filmix.gg` suggestions catalog and the Filmix UHD Android TV guest catalog,
+matching exact normalized title/original title, year when known, and movie/series
+type. Ambiguous matches and known trailer-only results do not receive a badge.
+These are catalog listings, not guarantees of playback, region access, quality,
+or subscription entitlement. FilmixTV's authenticated web interface is not scraped,
+and no Filmix account, playback URLs, or availability data are stored.
+
+The Android catalog defaults to `http://filmixapp.cyou`, the origin shipped by
+Filmix UHD. It serves public metadata over HTTP; no credentials are sent.
+For alternate Filmix UHD API servers, set `FILMIX_API_ORIGINS` to a comma-separated
+list of trusted HTTP(S) origins from the app's server settings (no paths,
+credentials, query strings, or fragments), in fallback order. Prefer HTTPS when
+the server supports it. The website is checked first, followed by configured
+Android API origins when no match is found or a source fails. Dead/parked historical
+domains are not treated as mirrors. Checks are live and independent of TMDB;
+lookup failures show an explicit notice without hiding other metadata or badges.
+UAFlix uses the same icon-badge styling, with live availability from
+`https://app.uafix.net/v1/search`. Checks match the title, Ukrainian/original name,
+release year when known, and movie/series type, and require an explicit
+`has_playback: true` without an announcement flag. Paginated results are checked
+for ambiguous matches before showing a badge. Detail badges link to the matching
+`app.uafix.net/title/<id>` page; no account or playback streams are accessed.
+UAFlix failures remain separate from Filmix and TMDB failures. Three-provider
+badges wrap on narrow covers rather than shrinking or overflowing.
+Ratings are from TMDB, not IMDb, and also appear with a star on list cards.
+Unrated or unavailable titles do not show a fabricated rating.
+Cast members appear in a horizontally scrollable row with TMDB headshots,
+names, and roles. Missing or failed photos show a labeled placeholder.
+Actor names and photos open Wikipedia in a new tab, using its name search to open an
+exact-title article when available or show search results otherwise.
+Only the title/year/type needed for matching, optional selected TMDB ID and source reference, watched status,
+and record identifiers/timestamps are stored for saved movies; descriptive
+metadata and OCR summaries are not stored. Search matches saved titles only.
+The collection opens on **Unwatched** and **Availability: Available**, showing only
+titles confirmed on at least one of Netflix (Ukraine), Filmix, or UAFlix.
+Availability uses Available/All radio buttons; select **All** to include titles
+with no confirmed availability, including pending or failed checks. Confirmed
+titles appear as soon as any source responds positively, without waiting for
+other sources. A loading message distinguishes pending checks from no matches.
+**Sources** is a multi-select dropdown styled like Genre, offering Netflix,
+Filmix, and UAFlix. Selected sources match **any** checked source; **Any source**
+clears the selection. A source selection requires confirmed availability on one
+of those sources, even with Availability set to All. To include unchecked titles,
+select All and clear Sources. Pending checks consider only the selected sources.
+Combine availability, watched-status tabs, and title search with **Genre** and
+**Type** filters. Type uses radio buttons for All, Movie,
+or Series, based on saved identities. Genres come from the same live TMDB details used for list covers,
+without being saved in the database. Genre offers only genres found in the saved
+collection. Select multiple genres to match **any** of them; use **All genres**
+to clear the selection. Genre badges also appear on collection cards using these
+same live details; unavailable or missing genres produce no badges.
+The type filter continues to apply alongside them.
+Filter options cover the whole collection.
+If a title's genres cannot be loaded, it remains visible without a genre filter,
+but is excluded when a genre is selected; the vault displays a notice.
+
+After updating an existing installation, run `npx prisma migrate deploy` and
+`npx prisma generate`, then restart the server. The metadata migration removes
+previously stored genres, platform, synopsis, confidence, notes, and OCR summaries,
+while preserving saved movies, uploads, and watched status.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
