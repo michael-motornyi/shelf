@@ -1,7 +1,13 @@
-export function NetflixBadge({ href }: { href?: string }) {
+export function NetflixBadge({
+  href,
+  label = "Available on Netflix in Ukraine",
+}: {
+  href?: string;
+  label?: string;
+}) {
   const content = (
     <>
-      <span className="sr-only">Available on Netflix in Ukraine</span>
+      <span className="sr-only">{label}</span>
       <svg
         width="24"
         height="24"
@@ -20,7 +26,7 @@ export function NetflixBadge({ href }: { href?: string }) {
       href={href}
       target="_blank"
       rel="noreferrer"
-      title="Available on Netflix in Ukraine (opens in a new tab)"
+      title={`${label} (opens in a new tab)`}
     >
       {content}
     </a>

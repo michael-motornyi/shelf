@@ -4,11 +4,13 @@ export function StreamingBadges({
   netflixWatchUrl,
   filmixUrl,
   uaflixUrl,
+  netflixLabel,
   linked = false,
 }: {
   netflixWatchUrl: string | null;
   filmixUrl: string | null;
   uaflixUrl: string | null;
+  netflixLabel?: string;
   linked?: boolean;
 }) {
   if (!netflixWatchUrl && !filmixUrl && !uaflixUrl) return null;
@@ -29,7 +31,10 @@ export function StreamingBadges({
   return (
     <div className="streaming-badges">
       {netflixWatchUrl && (
-        <NetflixBadge href={linked ? netflixWatchUrl : undefined} />
+        <NetflixBadge
+          href={linked ? netflixWatchUrl : undefined}
+          label={netflixLabel}
+        />
       )}
       {providers.map((provider) => {
         if (!provider.url) return null;

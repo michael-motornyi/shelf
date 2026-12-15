@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { watchMovieCollection } from "@/lib/movie-collection-refresh";
 import { type Movie, matchesMovieFilters } from "@/lib/movie-filters";
 import type { StreamingAvailability } from "@/lib/streaming-availability";
 import type { TmdbDetails } from "@/lib/tmdb";
@@ -43,15 +44,6 @@ type UploadResult = {
   error?: string;
 };
 
-async function fetchMovies(signal?: AbortSignal): Promise<Movie[]> {
-  const response = await fetch("/api/movies?filter=all", { signal });
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.error || "Could not load the movie vault.");
-  }
-  return data.movies;
-}
-
 export default function Vault({ authEnabled }: { authEnabled: boolean }) {
   const [movies, setMovies] = useState<Movie[]>([]);
   const [moviesLoading, setMoviesLoading] = useState(true);
@@ -75,26 +67,30 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
   const [uploadError, setUploadError] = useState("");
   const [addedByName, setAddedByName] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+  const refreshMovies = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void fetchMovies(controller.signal)
-      .then((items) => {
-        if (!controller.signal.aborted) setMovies(items);
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          setMoviesError(
-            error instanceof Error
-              ? error.message
-              : "Could not load the vault.",
-          );
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setMoviesLoading(false);
-      });
-    return () => controller.abort();
+    const watcher = watchMovieCollection(
+      (items) => {
+        setMovies(items);
+        setSelected((current) =>
+          current
+            ? (items.find((movie) => movie.id === current.id) ?? null)
+            : null,
+        );
+        setMoviesError("");
+        setMoviesLoading(false);
+      },
+      (message) => {
+        setMoviesError(message);
+        setMoviesLoading(false);
+      },
+    );
+    refreshMovies.current = watcher.refresh;
+    return () => {
+      refreshMovies.current = null;
+      watcher.stop();
+    };
   }, []);
 
   const movieIds = movies.map((movie) => movie.id).join(",");
@@ -284,8 +280,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
       }
       setUploadResults(results);
       if (results.some((result) => result.status === "added")) {
-        setMovies(await fetchMovies());
-        setMoviesError("");
+        refreshMovies.current?.();
       }
     } catch (error) {
       setUploadError(
@@ -319,6 +314,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
         setSelected((current) =>
           current?.id === id ? { ...current, ...data.movie } : current,
         );
+        refreshMovies.current?.();
       }
     } catch (error) {
       setMoviesError(
@@ -335,6 +331,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
       throw new Error("Could not delete the movie. Please try again.");
     setMovies((current) => current.filter((movie) => movie.id !== id));
     setSelected(null);
+    refreshMovies.current?.();
   }
 
   return (
@@ -405,7 +402,11 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
           </button>
           <TitleSearch
             onAdded={(movie) => {
-              setMovies((current) => [movie, ...current]);
+              setMovies((current) => [
+                movie,
+                ...current.filter((item) => item.id !== movie.id),
+              ]);
+              refreshMovies.current?.();
               setAddedByName(
                 `${movie.title} added. Clear search and filters if it is not visible.`,
               );

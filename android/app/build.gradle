@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.familymovieshelf.tv'
+    compileSdk 36
+    buildToolsVersion '36.1.0'
+
+    defaultConfig {
+        applicationId 'app.familymovieshelf.tv'
+        minSdk 23
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+}
+
+tasks.register('buildTvWeb', Exec) {
+    workingDir rootProject.projectDir.parentFile
+    commandLine 'npm', 'run', 'build:android-web'
+}
+
+tasks.named('preBuild').configure {
+    dependsOn tasks.named('buildTvWeb')
+}
+
+def compileUpdatePolicyTest = tasks.register('compileUpdatePolicyTest', JavaCompile) {
+    source 'src/main/java/app/familymovieshelf/tv/ReleasePolicy.java',
+            'src/test/java/app/familymovieshelf/tv/ReleasePolicyTest.java'
+    classpath = files()
+    destinationDirectory = layout.buildDirectory.dir('update-policy-test')
+    options.release = 17
+}
+
+tasks.register('testUpdatePolicy', JavaExec) {
+    dependsOn compileUpdatePolicyTest
+    classpath = files(compileUpdatePolicyTest.flatMap { it.destinationDirectory })
+    mainClass = 'app.familymovieshelf.tv.ReleasePolicyTest'
+}

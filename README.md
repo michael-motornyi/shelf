@@ -52,6 +52,117 @@ filters, watched-status filters, title details, and watched controls. Available
 TMDB trailers play full-screen and can be closed with Back or Escape.
 The interface supports directional buttons, Select/Enter, and Back/Escape. It
 uses the same server, authentication, and collection as the regular web shelf.
+The TV detail view fills the screen. Its Netflix badge looks up an exact
+Netflix title ID using the matched TMDB ID and Wikidata; when no unique match
+is available, it opens Netflix search instead. This sends the TMDB ID to
+Wikidata. On Android TV, the app tries to open Netflix first and falls back to
+a browser if no Netflix app handles the link. Netflix app support for a link,
+regional availability, and sign-in depend on the device and Netflix.
+
+The web shelf, web TV interface, and standalone Android TV app check for
+collection changes every 30 seconds while visible, and when returning to the
+app or reconnecting. Changes include additions, removals, and watched status;
+filters stay in place. If a refresh fails, the last loaded collection remains
+visible with an error until a refresh succeeds.
+
+### Standalone Android TV APK
+
+The Android app always opens the TV interface and connects directly to the
+existing Supabase project. It does not need the Next.js server. Google sign-in
+is not implemented yet.
+
+**Important:** Until sign-in is added, anyone on the internet with the
+project's public key can read the collection and change watched status. The
+public lookup function can also consume TMDB quota. Do not deploy this version
+if that access is unacceptable.
+
+To prepare Supabase:
+
+1. Apply the PostgreSQL migrations with `npx prisma migrate deploy` using the
+   project's configured `DIRECT_URL`. The Android migration grants the `anon`
+   role access only to the movie fields needed by TV and to update `watched`.
+2. Set `TMDB_READ_ACCESS_TOKEN` as a secret in the Supabase Edge Functions
+   settings. Never put the token or a Supabase secret/service-role key in the APK.
+3. Link the Supabase CLI to the project and run
+   `supabase functions deploy tv-lookup --no-verify-jwt`. The anonymous function
+   uses the existing matching logic for TMDB, Filmix and UAFlix. Its public
+   availability is intentional until sign-in is implemented.
+
+To build the APK, install JDK 17, Android SDK Platform 36 and Build Tools 36.1.0,
+and Gradle 8.11.1. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in
+`.env.production.local`; the publishable key is a public client key, not the
+secret key. Then run:
+
+```bash
+npm install
+gradle -p android assembleDebug
+```
+
+Install `android/app/build/outputs/apk/debug/app-debug.apk` on the TV. This is a
+debug-signed APK; a distributable release requires your own signing key.
+Gradle builds the Android web assets automatically.
+
+#### Updating without Google Play
+
+The app checks the latest GitHub release on startup. If its Android TV version
+code is newer, it offers to download the APK, verifies its size and SHA-256
+against GitHub's release metadata, and opens Android's installer. The user must
+approve installation and may need to allow this app to install unknown apps.
+If the check or download fails, the app shows a notice; reopen it to retry.
+GitHub receives the device's IP address when it checks or downloads a release.
+
+The updater uses public, unauthenticated releases from
+`michael-motornyi/shelf`. **The repository must be public** for this to work;
+no GitHub token is included in the APK. Before changing its visibility, review
+the entire repository and Git history for secrets or other private information.
+The latest non-prerelease GitHub release must be an Android TV release with:
+
+- A tag `android-tv-v<versionCode>`, e.g. `android-tv-v2`. The positive decimal
+  version code must match `versionCode` in `android/app/build.gradle` and be
+  greater than the installed version, with no leading zeroes (maximum nine digits).
+- One uploaded APK asset named exactly `shelf-tv.apk`, at most 200 MiB. GitHub
+  must report a SHA-256 digest for the asset in its release API.
+- A published release marked as **latest**, not a draft or prerelease. Publishing
+  another release as latest prevents the TV updater from finding the APK.
+
+Build and publish a release as follows:
+
+1. Use the existing release keystore at `$HOME/.config/shelf-tv/release.p12`
+   and password file at `$HOME/.config/shelf-tv/release-password.txt`. Back up
+   both securely outside the repository. Never commit them or replace the key
+   when publishing an update: Android requires the original signing key.
+2. Set `versionCode` and `versionName` in `android/app/build.gradle`. Increment
+   `versionCode` for every subsequent release. Commit the intended source before
+   publishing so the GitHub tag identifies the code used to build the APK.
+3. Build and sign using the Android SDK's Build Tools:
+
+   ```bash
+   gradle -p android assembleRelease
+   "$ANDROID_HOME/build-tools/36.1.0/apksigner" sign \
+     --ks "$HOME/.config/shelf-tv/release.p12" \
+     --ks-pass "file:$HOME/.config/shelf-tv/release-password.txt" \
+     --ks-key-alias shelf-tv \
+     --out android/app/build/outputs/apk/release/shelf-tv.apk \
+     android/app/build/outputs/apk/release/app-release-unsigned.apk
+   "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose \
+     android/app/build/outputs/apk/release/shelf-tv.apk
+   ```
+
+4. Create the matching tag and publish the signed asset as the latest release,
+   substituting the version code and commit:
+
+   ```bash
+   gh release create android-tv-v2 \
+     android/app/build/outputs/apk/release/shelf-tv.apk \
+     --target COMMIT_SHA --title "Android TV v2" --notes "Android TV update" --latest
+   ```
+
+Install the first release-signed APK manually. Future updates must use the
+same application ID and signing key; Android rejects differently signed APKs.
+An existing debug-signed install cannot be updated with the release key: uninstall
+it first, losing its local app data. If a release is installed before this updater
+is present, that version also needs one manual update to add the updater.
+Run `gradle -p android testUpdatePolicy` to test release validation.
 
 ### Google sign-in and access
 

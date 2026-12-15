@@ -19,7 +19,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { watchMovieCollection } from "@/lib/movie-collection-refresh";
 import { type Movie, matchesMovieFilters } from "@/lib/movie-filters";
+import { findNetflixTitleUrl, netflixSearchUrl } from "@/lib/netflix-link";
 import type { StreamingAvailability } from "@/lib/streaming-availability";
 import type { TmdbDetails } from "@/lib/tmdb";
 import { logOut } from "../auth-actions";
@@ -103,6 +105,12 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
   const [filmix, setFilmix] = useState<StreamingAvailability | undefined>();
   const [uaflix, setUaflix] = useState<StreamingAvailability | undefined>();
   const [actionError, setActionError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
+  const [netflixLink, setNetflixLink] = useState<{
+    url: string;
+    search: boolean;
+    error: boolean;
+  } | null>(null);
   const [updatingWatched, setUpdatingWatched] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
@@ -114,6 +122,7 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
   const genreDetails = useRef<HTMLDetailsElement>(null);
   const catalogRequests = useRef(new Set<string>());
   const completedSourceChecks = useRef(new Set<string>());
+  const refreshMovies = useRef<(() => void) | null>(null);
 
   const movies = moviesState.status === "ready" ? moviesState.movies : [];
   const moviesRef = useRef(movies);
@@ -185,32 +194,28 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
     : [];
 
   useEffect(() => {
-    const controller = new AbortController();
-    async function loadMovies() {
-      try {
-        const response = await fetch("/api/movies?filter=all", {
-          signal: controller.signal,
-        });
-        const data: { movies?: Movie[]; error?: string } =
-          await response.json();
-        if (!response.ok || !data.movies) {
-          throw new Error(data.error || "Could not load the movie collection.");
-        }
-        setMoviesState({ status: "ready", movies: data.movies });
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setMoviesState({
-            status: "unavailable",
-            message:
-              error instanceof Error
-                ? error.message
-                : "Could not load the movie collection.",
-          });
-        }
-      }
-    }
-    void loadMovies();
-    return () => controller.abort();
+    const watcher = watchMovieCollection(
+      (items) => {
+        setMoviesState({ status: "ready", movies: items });
+        setSelected((current) =>
+          current
+            ? (items.find((movie) => movie.id === current.id) ?? null)
+            : null,
+        );
+        setRefreshError("");
+      },
+      (message) => {
+        setMoviesState((state) =>
+          state.status === "ready" ? state : { status: "unavailable", message },
+        );
+        setRefreshError(message);
+      },
+    );
+    refreshMovies.current = watcher.refresh;
+    return () => {
+      refreshMovies.current = null;
+      watcher.stop();
+    };
   }, []);
 
   useEffect(() => {
@@ -363,8 +368,9 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
     }
   }, [moviesState.status]);
 
+  const selectedId = selected?.id;
   useEffect(() => {
-    if (!selected) {
+    if (!selectedId) {
       previouslyFocused.current?.focus();
       return;
     }
@@ -375,11 +381,10 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
     setUaflix(undefined);
     setActionError("");
     const controller = new AbortController();
-    const activeMovie = selected;
 
     async function loadDetails() {
       try {
-        const response = await fetch(`/api/movies/${activeMovie.id}/details`, {
+        const response = await fetch(`/api/movies/${selectedId}/details`, {
           signal: controller.signal,
           cache: "no-store",
         });
@@ -409,10 +414,10 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
       setAvailability: (availability: StreamingAvailability) => void,
     ) {
       try {
-        const response = await fetch(
-          `/api/movies/${activeMovie.id}/${provider}`,
-          { signal: controller.signal, cache: "no-store" },
-        );
+        const response = await fetch(`/api/movies/${selectedId}/${provider}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
         const data: {
           availability?: StreamingAvailability;
           error?: string;
@@ -445,7 +450,41 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
     });
 
     return () => controller.abort();
-  }, [selected]);
+  }, [selectedId]);
+
+  useEffect(() => {
+    setNetflixLink(null);
+    if (
+      !selectedId ||
+      detailsState.status !== "ready" ||
+      !detailsState.details?.netflixAvailable
+    ) {
+      return;
+    }
+    const { url, title } = detailsState.details;
+    const controller = new AbortController();
+    void findNetflixTitleUrl(url, controller.signal)
+      .then((link) => {
+        if (!controller.signal.aborted) {
+          setNetflixLink({
+            url: link ?? netflixSearchUrl(title),
+            search: !link,
+            error: false,
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          console.error("Netflix title lookup failed:", error);
+          setNetflixLink({
+            url: netflixSearchUrl(title),
+            search: true,
+            error: true,
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [selectedId, detailsState]);
 
   async function toggleWatched() {
     if (!selected || updatingWatched) return;
@@ -478,6 +517,7 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
           ? { ...movie, watched: data.movie?.watched ?? movie.watched }
           : null,
       );
+      refreshMovies.current?.();
     } catch (error) {
       setActionError(
         error instanceof Error
@@ -608,12 +648,12 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
     <div ref={root} className="tv-app" data-tv-interface>
       <header className="tv-header">
         <div className="tv-header-branding">
-          <a className="tv-brand tv-focusable" href="/">
+          <div className="tv-brand">
             <span className="tv-brand-mark">
               <Image src="/icon.png" alt="" width={60} height={60} />
             </span>
             <h1 className="tv-brand-title">Family movie shelf</h1>
-          </a>
+          </div>
         </div>
         <div className="tv-header-actions">
           <div className="tv-search-control">
@@ -783,6 +823,11 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
             {moviesState.message}
           </div>
         )}
+        {moviesState.status === "ready" && refreshError && (
+          <div className="tv-message tv-error" role="alert">
+            {refreshError}
+          </div>
+        )}
         {moviesState.status === "ready" && visibleMovies.length === 0 && (
           <div className="tv-message">
             {movies.length === 0
@@ -876,8 +921,14 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
                   <StreamingBadges
                     netflixWatchUrl={
                       detailsState.details.netflixAvailable
-                        ? `${detailsState.details.url}/watch?locale=UA`
+                        ? (netflixLink?.url ??
+                          netflixSearchUrl(detailsState.details.title))
                         : null
+                    }
+                    netflixLabel={
+                      netflixLink && !netflixLink.search
+                        ? "Open this title on Netflix"
+                        : "Search Netflix for this title"
                     }
                     filmixUrl={
                       filmix?.status === "available" ? filmix.url : null
@@ -889,6 +940,11 @@ export default function TvInterface({ authEnabled }: { authEnabled: boolean }) {
                   />
                 )}
               </div>
+              {netflixLink?.error && (
+                <output className="tv-detail-message">
+                  Netflix title lookup failed. Netflix search will be used.
+                </output>
+              )}
               {detailsState.status === "loading" && (
                 <output className="tv-detail-message">
                   Loading title details...
