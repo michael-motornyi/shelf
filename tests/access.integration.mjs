@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import path from "node:path";
 import { after, before, test } from "node:test";
 import { encode } from "next-auth/jwt";
+import { testDatabase, testStorage } from "./integration-services.mjs";
 
 const secret = randomBytes(32).toString("base64");
 const authEnabled = process.env.SHELF_TEST_AUTH_DISABLED !== "true";
 const filename = `${randomUUID()}.png`;
-const imagePath = path.join(process.cwd(), "uploads", filename);
 const image = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
   "base64",
@@ -18,11 +17,14 @@ const image = Buffer.from(
 let server;
 let origin;
 let output = "";
+let database;
+let storage;
 
 before(async () => {
   await readFile(".next/BUILD_ID");
-  await mkdir("uploads", { recursive: true });
-  await writeFile(imagePath, image);
+  database = await testDatabase();
+  storage = await testStorage();
+  storage.files.set(filename, { bytes: image, type: "image/png" });
   const port = await new Promise((resolve, reject) => {
     const socket = createServer();
     socket.on("error", reject);
@@ -45,6 +47,10 @@ before(async () => {
     {
       env: {
         ...process.env,
+        DATABASE_URL: database.databaseUrl,
+        DIRECT_URL: database.databaseUrl,
+        SUPABASE_URL: storage.url,
+        SUPABASE_SECRET_KEY: "sb_secret_test",
         AUTH_ENABLED: String(authEnabled),
         AUTH_SECRET: secret,
         AUTH_GOOGLE_ID: authEnabled ? "integration-test-client" : "",
@@ -81,7 +87,18 @@ after(async () => {
     server.kill("SIGTERM");
     await exited;
   }
-  await unlink(imagePath);
+  if (storage) await storage.close();
+  if (database) await database.close();
+});
+
+test("database tables deny direct public access through row-level security", async () => {
+  const rows = await database.prisma.$queryRaw`
+    SELECT relname, relrowsecurity FROM pg_class
+    WHERE relnamespace = current_schema()::regnamespace
+      AND relname IN ('Screenshot', 'MovieItem', 'TelegramUpdate', '_prisma_migrations')
+  `;
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every((row) => row.relrowsecurity));
 });
 
 async function cookie(email, maxAge = 3600) {
@@ -111,6 +128,7 @@ test(
       ["/api/movies/missing", "PATCH"],
       ["/api/movies/missing", "DELETE"],
       ["/api/upload", "POST"],
+      ["/api/upload/complete", "POST"],
       [`/uploads/${filename}`, "GET"],
     ]) {
       const response = await fetch(`${origin}${url}`, { method });
@@ -153,11 +171,12 @@ test(
     assert.match(await page.text(), /Sign out/);
     const screenshot = await fetch(`${origin}/uploads/${filename}`, {
       headers,
+      redirect: "manual",
     });
-    assert.equal(screenshot.status, 200);
-    assert.equal(screenshot.headers.get("content-type"), "image/png");
+    assert.equal(screenshot.status, 302);
     assert.equal(screenshot.headers.get("cache-control"), "private, no-store");
-    assert.deepEqual(Buffer.from(await screenshot.arrayBuffer()), image);
+    const stored = await fetch(screenshot.headers.get("location"));
+    assert.deepEqual(Buffer.from(await stored.arrayBuffer()), image);
     const traversal = await fetch(`${origin}/uploads/not-an-image`, {
       headers,
     });
@@ -170,6 +189,7 @@ test("authenticated mutations require the same origin before processing input", 
   for (const requestOrigin of [undefined, "https://attacker.example"]) {
     for (const [url, method] of [
       ["/api/upload", "POST"],
+      ["/api/upload/complete", "POST"],
       ["/api/movies", "POST"],
       ["/api/movies/missing", "PATCH"],
       ["/api/movies/missing", "DELETE"],
@@ -186,11 +206,15 @@ test("authenticated mutations require the same origin before processing input", 
   }
   const response = await fetch(`${origin}/api/upload`, {
     method: "POST",
-    headers: { Cookie: value, Origin: origin },
-    body: new FormData(),
+    headers: {
+      Cookie: value,
+      Origin: origin,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ type: "image/png", size: 0 }),
   });
   assert.equal(response.status, 400);
-  assert.equal((await response.json()).error, "No files provided");
+  assert.match((await response.json()).error, /non-empty/);
 });
 
 test("name entry validates queries and selected identities before contacting TMDB", async () => {
@@ -281,7 +305,7 @@ test(
       body: new FormData(),
     });
     assert.equal(upload.status, 400);
-    assert.equal((await upload.json()).error, "No files provided");
+    assert.equal((await upload.json()).error, "Invalid JSON body.");
     const google = await fetch(`${origin}/api/auth/signin/google`);
     assert.equal(google.status, 503);
     assert.equal(

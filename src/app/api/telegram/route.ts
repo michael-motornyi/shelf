@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
+import { MAX_IMAGE_BYTES } from "@/lib/image";
 import { prisma } from "@/lib/prisma";
-import { MAX_IMAGE_BYTES, processScreenshot } from "@/lib/screenshot";
+import { processScreenshot } from "@/lib/screenshot";
 import {
   downloadTelegramImage,
   sendTelegramReply,

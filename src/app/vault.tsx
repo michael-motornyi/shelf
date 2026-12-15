@@ -249,22 +249,42 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
     setUploadError("");
     setUploadResults([]);
     try {
-      const formData = new FormData();
+      const results: UploadResult[] = [];
       for (const file of Array.from(files)) {
-        formData.append("files", file);
+        try {
+          const response = await fetch("/api/upload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: file.type, size: file.size }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Upload failed.");
+          const uploaded = await fetch(data.uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": file.type },
+            body: file,
+          });
+          if (!uploaded.ok)
+            throw new Error("Could not upload the image to storage.");
+          const completed = await fetch("/api/upload/complete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ screenshotId: data.screenshotId }),
+          });
+          const result = await completed.json();
+          if (!completed.ok)
+            throw new Error(result.error || "Image processing failed.");
+          results.push({ ...result, name: file.name });
+        } catch (error) {
+          results.push({
+            name: file.name,
+            status: "failed",
+            error: error instanceof Error ? error.message : "Upload failed.",
+          });
+        }
       }
-      const response = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Upload failed. Please try again.");
-      }
-      setUploadResults(data.results);
-      if (
-        data.results.some((result: UploadResult) => result.status === "added")
-      ) {
+      setUploadResults(results);
+      if (results.some((result) => result.status === "added")) {
         setMovies(await fetchMovies());
         setMoviesError("");
       }

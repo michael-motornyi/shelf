@@ -1,9 +1,9 @@
-import { unlink } from "node:fs/promises";
-import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAccess } from "@/lib/access";
+import { isImageFilename } from "@/lib/image";
 import { prisma } from "@/lib/prisma";
+import { deleteScreenshot } from "@/lib/storage";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -47,18 +47,28 @@ export async function DELETE(request: Request, context: RouteContext) {
   if (!item)
     return NextResponse.json({ error: "Movie not found" }, { status: 404 });
 
-  await prisma.movieItem.delete({ where: { id } });
   if (item.screenshot) {
-    await prisma.screenshot.delete({ where: { id: item.screenshot.id } });
-
     if (item.screenshot.imageUrl.startsWith("/uploads/")) {
-      const diskPath = path.join(
-        process.cwd(),
-        "uploads",
-        path.basename(item.screenshot.imageUrl),
-      );
-      await unlink(diskPath).catch(() => undefined);
+      const filename = item.screenshot.imageUrl.slice("/uploads/".length);
+      if (!isImageFilename(filename)) {
+        return NextResponse.json(
+          { error: "Invalid screenshot path." },
+          { status: 500 },
+        );
+      }
+      try {
+        await deleteScreenshot(filename);
+      } catch (error) {
+        console.error("Could not delete screenshot:", error);
+        return NextResponse.json(
+          { error: "Unable to delete screenshot." },
+          { status: 500 },
+        );
+      }
     }
+    await prisma.screenshot.delete({ where: { id: item.screenshot.id } });
+  } else {
+    await prisma.movieItem.delete({ where: { id } });
   }
 
   return NextResponse.json({ success: true });

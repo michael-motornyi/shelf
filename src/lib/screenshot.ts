@@ -1,29 +1,17 @@
-import { mkdir, unlink, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { Prisma } from "@prisma/client";
-import { localImageDataUrl } from "@/lib/image";
+import {
+  imageFilename,
+  imageValidationError,
+  isImageFilename,
+} from "@/lib/image";
 import { type ParsedResult, parseScreenshot } from "@/lib/parsers/registry";
 import { prisma } from "@/lib/prisma";
+import {
+  deleteScreenshot,
+  downloadScreenshot,
+  uploadScreenshot,
+} from "@/lib/storage";
 import { VisionError } from "@/lib/vision";
-
-const imageExtensions: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-};
-
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-
-export function imageValidationError(type: string, size: number) {
-  if (!imageExtensions[type]) {
-    return "Unsupported image format. Use JPEG, PNG, WebP, or GIF.";
-  }
-  if (size === 0 || size > MAX_IMAGE_BYTES) {
-    return "Image must be non-empty and no larger than 20 MB.";
-  }
-  return null;
-}
 
 export type ScreenshotResult =
   | { status: "added"; screenshotId: string; title: string }
@@ -38,19 +26,63 @@ export async function processScreenshot(
   const validationError = imageValidationError(file.type, file.size);
   if (validationError) return { status: "failed", error: validationError };
 
-  const uploadDir = path.join(process.cwd(), "uploads");
-  await mkdir(uploadDir, { recursive: true });
-  const filename = `${crypto.randomUUID()}.${imageExtensions[file.type]}`;
-  const diskPath = path.join(uploadDir, filename);
-  await writeFile(diskPath, Buffer.from(await file.arrayBuffer()));
-  const screenshot = await prisma.screenshot.create({
-    data: { imageUrl: `/uploads/${filename}`, status: "PENDING" },
+  const filename = imageFilename(file.type);
+  await uploadScreenshot(filename, file);
+  let screenshot: { id: string };
+  try {
+    screenshot = await prisma.screenshot.create({
+      data: { imageUrl: `/uploads/${filename}` },
+      select: { id: true },
+    });
+  } catch (error) {
+    try {
+      await deleteScreenshot(filename);
+    } catch (cleanupError) {
+      console.error("Could not remove uploaded screenshot:", cleanupError);
+    }
+    throw error;
+  }
+  return processUploadedScreenshot(screenshot.id, telegramUpdateId);
+}
+
+export async function processUploadedScreenshot(
+  screenshotId: string,
+  telegramUpdateId?: string,
+): Promise<ScreenshotResult> {
+  const screenshot = await prisma.screenshot.findUnique({
+    where: { id: screenshotId },
   });
+  if (!screenshot || !screenshot.imageUrl.startsWith("/uploads/")) {
+    return { status: "failed", error: "Screenshot not found." };
+  }
+  const filename = screenshot.imageUrl.slice("/uploads/".length);
+  if (!isImageFilename(filename)) {
+    throw new Error("Invalid screenshot storage path.");
+  }
+  const claimed = await prisma.screenshot.updateMany({
+    where: { id: screenshotId, status: "PENDING" },
+    data: { status: "PROCESSING" },
+  });
+  if (claimed.count !== 1) {
+    return {
+      status: "failed",
+      error: "Screenshot is already being processed.",
+    };
+  }
 
   let parsed: ParsedResult | undefined;
   let processingError: string | undefined;
   try {
-    parsed = await parseScreenshot(await localImageDataUrl(diskPath));
+    const blob = await downloadScreenshot(filename);
+    const validationError = imageValidationError(blob.type, blob.size);
+    if (validationError) {
+      processingError = validationError;
+    } else {
+      const bytes = Buffer.from(await blob.arrayBuffer());
+      parsed = await parseScreenshot(
+        `data:${blob.type};base64,${bytes.toString("base64")}`,
+      );
+    }
   } catch (error) {
     console.error("Screenshot processing failed:", error);
     processingError =
@@ -67,7 +99,7 @@ export async function processScreenshot(
       if (parsed?.category === "MOVIE") {
         await tx.movieItem.create({
           data: {
-            screenshotId: screenshot.id,
+            screenshotId,
             title: parsed.item.title,
             releaseYear: parsed.item.releaseYear,
             mediaType: parsed.item.mediaType,
@@ -75,7 +107,7 @@ export async function processScreenshot(
         });
       }
       await tx.screenshot.update({
-        where: { id: screenshot.id },
+        where: { id: screenshotId },
         data: {
           category: parsed?.category ?? "UNKNOWN",
           status: processingError ? "FAILED" : "PROCESSED",
@@ -91,24 +123,20 @@ export async function processScreenshot(
         where: { id: telegramUpdateId },
       }))
     ) {
-      await prisma.screenshot.delete({ where: { id: screenshot.id } });
-      await unlink(diskPath);
+      await deleteScreenshot(filename);
+      await prisma.screenshot.delete({ where: { id: screenshotId } });
       return { status: "duplicate" };
     }
     throw error;
   }
 
   if (processingError)
-    return {
-      status: "failed",
-      error: processingError,
-      screenshotId: screenshot.id,
-    };
+    return { status: "failed", error: processingError, screenshotId };
   if (parsed?.category === "MOVIE")
     return {
       status: "added",
       title: parsed.item.title,
-      screenshotId: screenshot.id,
+      screenshotId,
     };
-  return { status: "other", screenshotId: screenshot.id };
+  return { status: "other", screenshotId };
 }

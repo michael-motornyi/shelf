@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, unlink } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { PrismaClient } from "@prisma/client";
 import { encode } from "next-auth/jwt";
+import { testDatabase, testStorage } from "./integration-services.mjs";
 
 const secret = "integration_webhook_secret";
 const authSecret = "integration-auth-secret-that-is-long-enough";
@@ -20,14 +20,21 @@ let prisma;
 let server;
 let origin;
 let output = "";
+let database;
+let storage;
 
 before(async () => {
   await readFile(".next/BUILD_ID");
   directory = await mkdtemp(path.join(os.tmpdir(), "shelf-telegram-test-"));
-  const databaseUrl = `file:${path.join(directory, "test.db")}`;
+  database = await testDatabase();
+  storage = await testStorage();
+  const databaseUrl = database.databaseUrl;
   const env = {
     ...process.env,
     DATABASE_URL: databaseUrl,
+    DIRECT_URL: databaseUrl,
+    SUPABASE_URL: storage.url,
+    SUPABASE_SECRET_KEY: "sb_secret_test",
     AUTH_ENABLED: "true",
     AUTH_SECRET: authSecret,
     AUTH_GOOGLE_ID: "integration-test",
@@ -41,13 +48,7 @@ before(async () => {
     VISION_API_KEY: "test",
     VISION_MODEL: "test",
   };
-  const migration = spawnSync(
-    process.execPath,
-    ["node_modules/prisma/build/index.js", "migrate", "deploy"],
-    { env, encoding: "utf8" },
-  );
-  assert.equal(migration.status, 0, migration.stderr);
-  prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+  prisma = database.prisma;
   const port = await new Promise((resolve, reject) => {
     const socket = createServer();
     socket.on("error", reject);
@@ -104,15 +105,8 @@ after(async () => {
     server.kill("SIGTERM");
     await exited;
   }
-  if (prisma) {
-    const screenshots = await prisma.screenshot.findMany();
-    for (const screenshot of screenshots) {
-      await unlink(
-        path.join(process.cwd(), "uploads", path.basename(screenshot.imageUrl)),
-      );
-    }
-    await prisma.$disconnect();
-  }
+  if (storage) await storage.close();
+  if (database) await database.close();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
@@ -177,8 +171,46 @@ test("rejects oversized Telegram images and retains browser upload behavior", as
   assert.equal((await post(tooLarge)).status, 200);
   assert.equal((await post(tooLarge)).status, 200);
   assert.equal(await prisma.movieItem.count(), 1);
-  const form = new FormData();
-  form.append("files", new File([image], "test.png", { type: "image/png" }));
+  const headers = {
+    Origin: origin,
+    Cookie: `authjs.session-token=${await encode({
+      secret: authSecret,
+      salt: "authjs.session-token",
+      token: { sub: "integration-test", email: "owner@example.com" },
+    })}`,
+    "Content-Type": "application/json",
+  };
+  const response = await fetch(`${origin}/api/upload`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ type: "image/png", size: image.length }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const { uploadUrl, screenshotId } = await response.json();
+  const uploaded = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "image/png" },
+    body: image,
+  });
+  assert.equal(uploaded.status, 200);
+  const complete = await fetch(`${origin}/api/upload/complete`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ screenshotId }),
+  });
+  assert.equal(complete.status, 200);
+  assert.equal((await complete.json()).status, "added");
+  const repeated = await fetch(`${origin}/api/upload/complete`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ screenshotId }),
+  });
+  assert.equal((await repeated.json()).status, "failed");
+  assert.equal(await prisma.movieItem.count(), 2);
+});
+
+test("browser uploads reject images larger than the storage limit", async () => {
   const response = await fetch(`${origin}/api/upload`, {
     method: "POST",
     headers: {
@@ -188,12 +220,12 @@ test("rejects oversized Telegram images and retains browser upload behavior", as
         salt: "authjs.session-token",
         token: { sub: "integration-test", email: "owner@example.com" },
       })}`,
+      "Content-Type": "application/json",
     },
-    body: form,
+    body: JSON.stringify({ type: "image/png", size: 20 * 1024 * 1024 + 1 }),
   });
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).results[0].status, "added");
-  assert.equal(await prisma.movieItem.count(), 2);
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /20 MB/);
 });
 
 test("reports unrecognized and failed images and retries Telegram download failures", async () => {
@@ -212,6 +244,7 @@ test("reports unrecognized and failed images and retries Telegram download failu
   const unavailable = update(14, {
     photo: [{ file_id: "unavailable" }],
   });
+
   assert.equal((await post(unavailable)).status, 500);
   assert.equal(await prisma.telegramUpdate.count({ where: { id: "14" } }), 0);
   assert.equal(await prisma.movieItem.count(), 2);
@@ -224,4 +257,30 @@ test("reports unrecognized and failed images and retries Telegram download failu
   assert.equal(replies.length, 4);
   assert.match(replies[2].text, /couldn't identify/);
   assert.match(replies[3].text, /Could not add/);
+});
+
+test("deleting a movie removes its private screenshot", async () => {
+  const movie = await prisma.movieItem.findFirstOrThrow({
+    where: { screenshotId: { not: null } },
+    include: { screenshot: true },
+  });
+  const filename = movie.screenshot.imageUrl.slice("/uploads/".length);
+  assert.ok(storage.files.has(filename));
+  const response = await fetch(`${origin}/api/movies/${movie.id}`, {
+    method: "DELETE",
+    headers: {
+      Origin: origin,
+      Cookie: `authjs.session-token=${await encode({
+        secret: authSecret,
+        salt: "authjs.session-token",
+        token: { sub: "integration-test", email: "owner@example.com" },
+      })}`,
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(storage.files.has(filename), false);
+  assert.equal(
+    await prisma.screenshot.findUnique({ where: { id: movie.screenshotId } }),
+    null,
+  );
 });

@@ -4,7 +4,33 @@ A screenshot-powered movie and TV collection built with [Next.js](https://nextjs
 
 ## Getting Started
 
-First, run the development server:
+Create a Supabase project and a **private** Storage bucket named `screenshots`.
+Set its file size limit to 20 MiB and restrict allowed MIME types to
+`image/jpeg`, `image/png`, `image/webp`, and `image/gif`.
+
+Copy `.env.example` to `.env.local` and configure:
+
+- `SUPABASE_URL`: the project URL.
+- `SUPABASE_SECRET_KEY`: a server-only Supabase secret key (`sb_secret_...`).
+- `DATABASE_URL`: the transaction pooler PostgreSQL URL, with
+  `?pgbouncer=true` (or `&pgbouncer=true` if it already has a query).
+- `DIRECT_URL`: the session pooler URL, used for migrations.
+- `VISION_API_KEY`: an OpenAI API key; `VISION_MODEL` defaults to `gpt-4o-mini`.
+- `TMDB_READ_ACCESS_TOKEN` and the authentication settings described below.
+
+Obtain connection strings from the project's **Connect** dialog. Insert the
+database password, percent-encoding special characters. Never expose the secret
+key or database URLs to the browser or commit them to Git.
+
+The PostgreSQL baseline starts with an empty database. It does **not** migrate
+the old SQLite database or local uploads. Apply it to a new Supabase database:
+
+```bash
+npx prisma migrate deploy
+npx prisma generate
+```
+
+Then run the development server:
 
 ```bash
 npm run dev
@@ -20,7 +46,7 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 ### Google sign-in and access
 
-Authentication is temporarily disabled with `AUTH_ENABLED="false"` in `.env`.
+Setting `AUTH_ENABLED="false"` disables authentication.
 The vault, movie/upload APIs, and original screenshots are accessible without
 sign-in to anyone who can reach the server. Google sign-in and Sign out are
 hidden/disabled; same-origin checks for mutations remain active.
@@ -61,36 +87,32 @@ API calls also require a matching `Origin` header; set `AUTH_URL` to the canonic
 public origin when deploying behind a trusted reverse proxy.
 
 Run policy/provider tests with
-`node --experimental-strip-types --test tests/*.test.mjs`. Shared provider helpers
-use explicit `.ts` imports for this runner, permitted by the no-emit TypeScript
-configuration. After `npm run build`,
+`node --experimental-strip-types --test tests/*.test.mjs`. Shared provider helpers use explicit `.ts` imports for this runner. For integration
+tests, set `SHELF_TEST_DATABASE_URL` to a **local, disposable** PostgreSQL database.
+The tests create and remove a uniquely named schema and mock Supabase Storage,
+Telegram, and vision requests. After `npm run build`,
 run `node --test tests/access.integration.mjs` to check protected endpoints and
 the OAuth redirect with synthetic sessions, then
 `SHELF_TEST_AUTH_DISABLED=true node --test tests/access.integration.mjs` to check
 access with auth disabled. The integration suite starts and stops its own local
 server and does not sign in to a real Google account.
 
-Uploads live in the private root `uploads/` directory, served through a route
-that enforces authorization when auth is enabled. **Existing installations:**
-before starting the updated app,
-move `public/uploads` to `uploads` (for example, `mv public/uploads uploads` if the
-destination does not exist). Do not leave copies under `public/`; those would be
-publicly accessible. Saved screenshot URLs and database records stay unchanged.
+Uploads are stored in the private Supabase bucket. The app authorizes access
+before issuing a short-lived signed download URL. Browser uploads use signed
+URLs to send files directly to Storage, avoiding serverless request-size limits.
 
 ### Screenshot uploads
 
-Configure a vision-capable model in `.env`. For example, with a locally running
-Ollama:
+Configure OpenAI in `.env.local`:
 
 ```dotenv
-VISION_API_BASE_URL="http://localhost:11434/v1"
-VISION_API_KEY="ollama"
-VISION_MODEL="qwen3-vl:2b"
+VISION_API_BASE_URL="https://api.openai.com/v1"
+VISION_API_KEY="your-openai-api-key"
+VISION_MODEL="gpt-4o-mini"
 ```
 
-Install the selected model with `ollama pull qwen3-vl:2b`, then restart the
-development server after changing `.env`. Upload JPEG, PNG, WebP, or GIF images
-up to 20 MB each. Processing can take time on a local model. The upload area
+Restart the development server after changing `.env.local`. Upload JPEG, PNG,
+WebP, or GIF images up to 20 MiB each. The upload area
 shows whether each image was added, was not recognized as a movie or TV show,
 or failed. Previously failed or unrecognized uploads must be selected again.
 
@@ -127,9 +149,7 @@ above. Anyone who can post in the allowed group can add items.
    ```
 
    For local development, an HTTPS tunnel can expose the running app. Keep the
-   tunnel, app, and vision provider running. Use persistent storage for the
-   SQLite database and `uploads/`; ephemeral serverless filesystems are not
-   suitable for this setup. **Before exposing the app**, enable its Google
+   tunnel and app running. **Before exposing the app**, enable its Google
    sign-in as described above, or configure the tunnel/reverse proxy to expose
    only `/api/telegram`; with auth disabled the rest of the shelf is public.
 
@@ -139,7 +159,7 @@ send as a file if text is difficult to recognize. The bot cannot fetch messages
 from before it joined the group. Updates are deduplicated even if Telegram retries them, but the
 best-effort reply can be lost if Telegram is unavailable. On recognition
 failure, resend the screenshot. Processing runs during the webhook request, so
-a slow local model can result in repeated processing attempts; only one result
+a slow model can result in repeated processing attempts; only one result
 is saved for each Telegram update. After `npm run build`, run
 `node --test tests/telegram.integration.mjs` to test the integration with mocked
 Telegram and vision services and a temporary database.
@@ -170,7 +190,7 @@ uploaded screenshot. Click a carousel image to open its original-resolution
 version in a full-size modal; close it with the Close button or Escape.
 Images fill the modal width without cropping. Navigation and counters overlay
 the image; the full-size viewer also supports the left and right arrow keys.
-The original upload is retained locally for processing.
+The original upload is retained in private Supabase Storage.
 
 Details are read-only and loaded from TMDB each time the detail view opens:
 synopsis, cast and roles, directors/creators, genres, runtime, release date,
@@ -239,11 +259,6 @@ Filter options cover the whole collection.
 If a title's genres cannot be loaded, it remains visible without a genre filter,
 but is excluded when a genre is selected; the vault displays a notice.
 
-After updating an existing installation, run `npx prisma migrate deploy` and
-`npx prisma generate`, then restart the server. The metadata migration removes
-previously stored genres, platform, synopsis, confidence, notes, and OCR summaries,
-while preserving saved movies, uploads, and watched status.
-
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
@@ -259,6 +274,13 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Deploy the repository on [Vercel](https://vercel.com/new), and configure the
+variables from `.env.local` in the Vercel project settings for the intended
+environment. `DIRECT_URL` is needed during dependency installation because
+Prisma generates the client in `postinstall`. Run the migration above separately
+against the intended database before using the deployment; the build does not
+apply migrations. Set `AUTH_ENABLED=true`, configure Google sign-in and
+`AUTH_URL` for the public domain before exposing the app. Register the Telegram
+webhook against that domain if using the bot.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
