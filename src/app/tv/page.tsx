@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import ProtectedTv from "./protected-tv";
 
 export const metadata: Metadata = {
-  title: "Family movie shelf | TV",
+  title: "Movie Shelf | TV",
   description: "Browse your family movie and TV collection on a television",
 };
 

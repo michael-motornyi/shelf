@@ -19,7 +19,7 @@ export async function requireApiAccess(request: Request) {
       return Response.json(
         {
           error:
-            "Authentication is not configured. Contact the Family movie shelf owner.",
+            "Authentication is not configured. Contact the Movie Shelf owner.",
         },
         { status: 503, headers: { "Cache-Control": "no-store" } },
       );

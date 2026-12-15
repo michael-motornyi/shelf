@@ -1,7 +1,13 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="320dp" android:height="180dp"
-    android:viewportWidth="320" android:viewportHeight="180">
-    <path android:fillColor="#15231D" android:pathData="M0,0h320v180h-320z" />
-    <path android:fillColor="#80B69B" android:pathData="M100,40h120v100h-120z" />
-    <path android:fillColor="#15231D" android:pathData="M145,62l50,28l-50,28z" />
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="320dp" android:height="180dp" />
+            <solid android:color="#0b0d12" />
+        </shape>
+    </item>
+    <item
+        android:width="144dp"
+        android:height="144dp"
+        android:gravity="center"
+        android:drawable="@drawable/icon" />
+</layer-list>

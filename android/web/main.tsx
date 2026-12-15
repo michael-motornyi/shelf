@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import TvInterface from "../../src/app/tv/tv-interface";
+import "@fontsource-variable/montserrat";
 import "../../src/app/globals.css";
 import { installApi } from "./tv-api";
 

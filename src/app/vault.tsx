@@ -345,7 +345,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
           <span className="brand-mark">
             <Image src="/icon.png" alt="" width={34} height={34} />
           </span>
-          <span>Family movie shelf</span>
+          <span>Movie Shelf</span>
         </button>
         <ThemeToggle />
         {authEnabled && (
@@ -590,6 +590,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
             <div className="movie-grid">
               {filteredMovies.map((movie) => {
                 const preview = previews[movie.id];
+                const mainGenre = genresFor(movie)[0];
                 const rating =
                   preview?.status === "ready" ? preview.details?.rating : null;
                 return (
@@ -631,11 +632,9 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
                             </span>
                           )}
                         </div>
-                        {genresFor(movie).length > 0 && (
+                        {mainGenre && (
                           <div className="genre-list">
-                            {genresFor(movie).map((genre) => (
-                              <span key={genre}>{genre}</span>
-                            ))}
+                            <span>{mainGenre}</span>
                           </div>
                         )}
                       </div>

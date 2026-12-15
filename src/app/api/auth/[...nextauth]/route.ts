@@ -5,7 +5,7 @@ function unavailable() {
   return Response.json(
     {
       error: isAuthEnabled()
-        ? "Authentication is not configured. Contact the Family movie shelf owner."
+        ? "Authentication is not configured. Contact the Movie Shelf owner."
         : "Google sign-in is currently disabled.",
     },
     { status: 503, headers: { "Cache-Control": "no-store" } },

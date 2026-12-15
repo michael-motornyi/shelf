@@ -95,6 +95,15 @@ public class MainActivity extends Activity {
                         }
                         Toast.makeText(MainActivity.this, "Netflix app cannot open this link; trying a browser.", Toast.LENGTH_LONG).show();
                     }
+                    Intent filmix = filmixIntent(url);
+                    if (filmix != null) {
+                        try {
+                            startActivity(filmix);
+                            return true;
+                        } catch (ActivityNotFoundException error) {
+                            Toast.makeText(MainActivity.this, "Filmix UHD cannot open this link; trying a browser.", Toast.LENGTH_LONG).show();
+                        }
+                    }
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, url));
                     } catch (ActivityNotFoundException error) {
@@ -119,6 +128,25 @@ public class MainActivity extends Activity {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         }
         return intent;
+    }
+
+    static Intent filmixIntent(Uri url) {
+        if (!"https".equals(url.getScheme()) || !"filmix.gg".equals(url.getHost())) return null;
+        String filename = url.getLastPathSegment();
+        if (filename == null || !filename.matches("[1-9][0-9]*-[^/]+\\.html")) return null;
+        int separator = filename.indexOf('-');
+        try {
+            Integer.parseInt(filename.substring(0, separator));
+        } catch (NumberFormatException error) {
+            return null;
+        }
+        String slug = filename.substring(separator + 1, filename.length() - 5);
+        Uri deepLink = new Uri.Builder().scheme("fx").authority("filmix.biz")
+                .appendPath("full-movie")
+                .appendPath(filename.substring(0, separator))
+                .appendPath(slug)
+                .build();
+        return new Intent(Intent.ACTION_VIEW, deepLink).setPackage("net.filmix.filmix");
     }
 
     @Override

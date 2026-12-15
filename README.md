@@ -1,4 +1,4 @@
-# Family movie shelf
+# Movie Shelf
 
 A screenshot-powered movie and TV collection built with [Next.js](https://nextjs.org).
 
@@ -67,6 +67,9 @@ Wikidata. On Android TV, exact title links include Netflix TV deep-link
 parameters and restart its task; the app falls back to a browser if no Netflix
 app handles the link. Netflix app support for a link,
 regional availability, and sign-in depend on the device and Netflix.
+On Android TV, Filmix title badges open the matched title in Filmix UHD when
+installed, or fall back to the Filmix website when the app cannot handle the
+link. Filmix UHD playback and sign-in depend on the app and device.
 
 The web shelf, web TV interface, and standalone Android TV app check for
 collection changes every 30 seconds while visible, and when returning to the
@@ -182,7 +185,7 @@ The vault, movie/upload APIs, and original screenshots are accessible without
 sign-in to anyone who can reach the server. Google sign-in and Sign out are
 hidden/disabled; same-origin checks for mutations remain active.
 
-To re-enable authentication, set `AUTH_ENABLED="true"` and restart Family movie shelf after
+To re-enable authentication, set `AUTH_ENABLED="true"` and restart Movie Shelf after
 completing the setup below. Only the exact value `false` disables protection;
 an unset flag keeps authentication enabled. When enabled, the vault, APIs, and
 original screenshots require an authorized Google account. All allowed accounts
@@ -205,7 +208,7 @@ share the same vault; this does not create separate collections per user.
    AUTH_URL="http://localhost:3000"
    ```
 
-4. Restart Family movie shelf and select **Continue with Google**. Only verified Google emails
+4. Restart Movie Shelf and select **Continue with Google**. Only verified Google emails
    matching the comma-separated allowlist can sign in. Matching ignores case
    and surrounding whitespace, not aliases or domains. When auth is enabled,
    missing configuration blocks access rather than bypassing it. Keep secrets
@@ -313,8 +316,8 @@ named titles cannot be substituted.
 Movie and TV covers come from TMDB. Obtain an API Read Access Token in your
 [TMDB API settings](https://www.themoviedb.org/settings/api), add
 `TMDB_READ_ACCESS_TOKEN="your-token"` to `.env`, and restart the server.
-Family movie shelf sends each saved title, media type, and available release year to TMDB
-when loading the vault. When several titles match in the same year, Family movie shelf uses
+Movie Shelf sends each saved title, media type, and available release year to TMDB
+when loading the vault. When several titles match in the same year, Movie Shelf uses
 the cover of a clearly more popular match; otherwise it shows a placeholder.
 Movie details show a carousel of TMDB backdrops and posters instead of the
 uploaded screenshot. Click a carousel image to open its original-resolution

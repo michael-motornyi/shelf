@@ -22,7 +22,7 @@ async function Login({ searchParams }: Props) {
   return (
     <main className="login-page">
       <section className="login-card">
-        <h1>Family movie shelf</h1>
+        <h1>Movie Shelf</h1>
         <p>
           Sign in with an authorized Google account to open your movie vault.
         </p>
@@ -30,14 +30,14 @@ async function Login({ searchParams }: Props) {
           <p role="alert">
             Authentication needs setup. Set AUTH_SECRET, AUTH_GOOGLE_ID,
             AUTH_GOOGLE_SECRET, and AUTH_ALLOWED_EMAILS in the server
-            environment, then restart Family movie shelf. Access stays blocked
-            until setup is complete.
+            environment, then restart Movie Shelf. Access stays blocked until
+            setup is complete.
           </p>
         ) : error ? (
           <p role="alert">
             {error === "AccessDenied"
               ? "This Google account is not authorized. Try an account on the owner's email allowlist."
-              : "Google sign-in could not be completed. Try again or contact the Family movie shelf owner."}
+              : "Google sign-in could not be completed. Try again or contact the Movie Shelf owner."}
           </p>
         ) : null}
         <form action={logIn}>
