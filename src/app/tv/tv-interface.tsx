@@ -29,6 +29,12 @@ import type { TmdbDetails } from "@/lib/tmdb";
 import { logOut } from "../auth-actions";
 import { CastPhoto } from "../movie-info";
 import { StreamingBadges } from "../streaming-badges";
+import {
+  type CatalogInfo,
+  type CatalogState,
+  emptyCatalogInfo,
+  ensureCatalogEntry,
+} from "./tv-catalog";
 import { tvMovieId, tvMoviePath } from "./tv-navigation";
 
 type MoviesState =
@@ -45,31 +51,6 @@ type PosterState =
   | { status: "loading" }
   | { status: "ready"; url: string | null }
   | { status: "unavailable" };
-
-type SourceCheck =
-  | { status: "loading" }
-  | { status: "available" | "not_found" }
-  | { status: "unavailable"; message: string };
-
-type CatalogInfo = {
-  genreStatus: "loading" | "ready" | "unavailable";
-  genres: string[];
-  netflix: SourceCheck;
-  filmix: SourceCheck;
-  uaflix: SourceCheck;
-};
-
-type CatalogState = Record<string, CatalogInfo>;
-
-function emptyCatalogInfo(): CatalogInfo {
-  return {
-    genreStatus: "loading",
-    genres: [],
-    netflix: { status: "loading" },
-    filmix: { status: "loading" },
-    uaflix: { status: "loading" },
-  };
-}
 
 function updateCatalog(
   setCatalog: Dispatch<SetStateAction<CatalogState>>,
@@ -356,7 +337,7 @@ export default function TvInterface({
 
     for (const movie of pending) {
       catalogRequests.current.add(`details:${movie.id}`);
-      updateCatalog(setCatalog, movie.id, emptyCatalogInfo());
+      setCatalog((current) => ensureCatalogEntry(current, movie.id));
       void loadDetails(movie);
     }
     return () => {
@@ -390,7 +371,7 @@ export default function TvInterface({
       provider: "filmix" | "uaflix",
       requestId: string,
     ) {
-      let check: SourceCheck;
+      let check: CatalogInfo["filmix"];
       try {
         const response = await fetch(`/api/movies/${movie.id}/${provider}`, {
           signal: controller.signal,

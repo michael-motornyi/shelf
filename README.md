@@ -74,7 +74,8 @@ link. Filmix UHD playback and sign-in depend on the app and device.
 The web shelf, web TV interface, and standalone Android TV app check for
 collection changes every 30 seconds while visible, and when returning to the
 app or reconnecting. Changes include additions, removals, and watched status;
-filters stay in place. If a refresh fails, the last loaded collection remains
+filters stay in place, and completed source checks remain visible when titles
+are added or removed. If a refresh fails, the last loaded collection remains
 visible with an error until a refresh succeeds.
 
 ### Standalone Android TV APK

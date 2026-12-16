@@ -68,6 +68,8 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
   const [addedByName, setAddedByName] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const refreshMovies = useRef<(() => void) | null>(null);
+  const completedPreviews = useRef(new Set<string>());
+  const completedAvailability = useRef(new Set<string>());
 
   useEffect(() => {
     const watcher = watchMovieCollection(
@@ -96,10 +98,30 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
   const movieIds = movies.map((movie) => movie.id).join(",");
   useEffect(() => {
     const controller = new AbortController();
-    setPreviews({});
-    setProviderAvailability({ filmix: {}, uaflix: {} });
-    if (!movieIds) return () => controller.abort();
-    for (const id of movieIds.split(",")) {
+    const ids = movieIds ? movieIds.split(",") : [];
+    const currentIds = new Set(ids);
+    for (const id of completedPreviews.current) {
+      if (!currentIds.has(id)) completedPreviews.current.delete(id);
+    }
+    for (const key of completedAvailability.current) {
+      if (!currentIds.has(key.slice(key.indexOf(":") + 1))) {
+        completedAvailability.current.delete(key);
+      }
+    }
+    setPreviews((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([id]) => currentIds.has(id)),
+      ),
+    );
+    setProviderAvailability((current) => ({
+      filmix: Object.fromEntries(
+        Object.entries(current.filmix).filter(([id]) => currentIds.has(id)),
+      ),
+      uaflix: Object.fromEntries(
+        Object.entries(current.uaflix).filter(([id]) => currentIds.has(id)),
+      ),
+    }));
+    for (const id of ids) {
       async function loadPreview() {
         let preview: PreviewState;
         try {
@@ -124,11 +146,14 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
           };
         }
         if (!controller.signal.aborted) {
+          completedPreviews.current.add(id);
           setPreviews((current) => ({ ...current, [id]: preview }));
         }
       }
-      void loadPreview();
+      if (!completedPreviews.current.has(id)) void loadPreview();
       for (const provider of availabilityProviders) {
+        const requestId = `${provider.id}:${id}`;
+        if (completedAvailability.current.has(requestId)) continue;
         async function loadAvailability() {
           let availability: StreamingAvailability;
           try {
@@ -157,6 +182,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
             };
           }
           if (!controller.signal.aborted) {
+            completedAvailability.current.add(requestId);
             setProviderAvailability((current) => ({
               ...current,
               [provider.id]: { ...current[provider.id], [id]: availability },
