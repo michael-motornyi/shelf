@@ -908,7 +908,7 @@ export default function TvInterface({
                 aria-controls="tv-filter-menu"
                 onClick={() => setFilterOpen((open) => !open)}
               >
-                <Image src="/icon.png" alt="" width={48} height={48} />
+                <Image src="/icon-rect.png" alt="" width={48} height={48} />
               </button>
               <h1 className="tv-brand-title">Movie Shelf</h1>
             </div>
@@ -960,10 +960,8 @@ export default function TvInterface({
               aria-hidden={!showHeaderTitle}
             >
               <h1 className="tv-current-filter">
-                {filter === "all"
-                  ? "All"
-                  : filters.find((item) => item.value === filter)?.label}{" "}
-                movies
+                Movie Shelf ·{" "}
+                {filters.find((item) => item.value === filter)?.label}
               </h1>
             </div>
             <div className="tv-header-actions">

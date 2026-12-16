@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   images: {
     localPatterns: [
-      { pathname: "/icon.png", search: "" },
+      { pathname: "/icon-rect.png", search: "" },
       { pathname: "/sources/*", search: "" },
     ],
     remotePatterns: [

@@ -373,7 +373,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
         >
           <span className="brand-mark">
-            <Image src="/icon.png" alt="" width={34} height={34} />
+            <Image src="/icon-rect.png" alt="" width={34} height={34} />
           </span>
           <span>Movie Shelf</span>
         </button>

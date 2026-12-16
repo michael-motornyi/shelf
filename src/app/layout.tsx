@@ -7,8 +7,8 @@ export const metadata: Metadata = {
   title: "Movie Shelf",
   description: "Your family's movie and TV collection",
   icons: {
-    icon: "/icon.png",
-    apple: "/icon.png",
+    icon: "/icon-rect.png",
+    apple: "/icon-circle.png",
   },
 };
 
