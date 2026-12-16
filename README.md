@@ -4,14 +4,8 @@ A screenshot-powered movie and TV collection built with [Next.js](https://nextjs
 
 ## Getting Started
 
-Create a Supabase project and a **private** Storage bucket named `screenshots`.
-Set its file size limit to 20 MiB and restrict allowed MIME types to
-`image/jpeg`, `image/png`, `image/webp`, and `image/gif`.
-
 Copy `.env.example` to `.env.local` and configure:
 
-- `SUPABASE_URL`: the project URL.
-- `SUPABASE_SECRET_KEY`: a server-only Supabase secret key (`sb_secret_...`).
 - `DATABASE_URL`: the transaction pooler PostgreSQL URL, with
   `?pgbouncer=true` (or `&pgbouncer=true` if it already has a query).
 - `DIRECT_URL`: the session pooler URL, used for migrations.
@@ -228,17 +222,24 @@ public origin when deploying behind a trusted reverse proxy.
 Run policy/provider tests with
 `node --experimental-strip-types --test tests/*.test.mjs`. Shared provider helpers use explicit `.ts` imports for this runner. For integration
 tests, set `SHELF_TEST_DATABASE_URL` to a **local, disposable** PostgreSQL database.
-The tests create and remove a uniquely named schema and mock Supabase Storage,
-Telegram, and vision requests. After `npm run build`,
+The tests create and remove a uniquely named schema and use temporary local
+screenshot storage while mocking Telegram and vision requests. After `npm run build`,
 run `node --test tests/access.integration.mjs` to check protected endpoints and
 the OAuth redirect with synthetic sessions, then
 `SHELF_TEST_AUTH_DISABLED=true node --test tests/access.integration.mjs` to check
 access with auth disabled. The integration suite starts and stops its own local
 server and does not sign in to a real Google account.
 
-Uploads are stored in the private Supabase bucket. The app authorizes access
-before issuing a short-lived signed download URL. Browser uploads use signed
-URLs to send files directly to Storage, avoiding serverless request-size limits.
+Screenshot image files are stored on the app server's local filesystem in
+`uploads/` by default, not in Supabase Storage. Set `SCREENSHOT_STORAGE_DIR` to
+the path of a persistent private volume when deploying; local files on ephemeral
+serverless filesystems will not survive restarts. The app authorizes reads and
+serves image files directly without caching them. Supabase is still used for
+the PostgreSQL database and Android TV client; screenshot metadata stays in
+PostgreSQL, but image bytes do not. Existing screenshot files in an older
+Supabase Storage bucket are not copied or deleted automatically. Copy any images
+you want to keep into the local screenshot directory, then remove the old bucket
+objects separately.
 
 ### Screenshot uploads
 
@@ -329,7 +330,7 @@ uploaded screenshot. Click a carousel image to open its original-resolution
 version in a full-size modal; close it with the Close button or Escape.
 Images fill the modal width without cropping. Navigation and counters overlay
 the image; the full-size viewer also supports the left and right arrow keys.
-The original upload is retained in private Supabase Storage.
+The original upload is retained in the app server's local screenshot storage.
 
 Details are read-only and loaded from TMDB each time the detail view opens:
 synopsis, cast and roles, directors/creators, genres, runtime, release date,

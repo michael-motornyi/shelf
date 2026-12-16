@@ -1,0 +1,3 @@
+- Add sorting in tv mode movies list
+- Add google auth
+- Add favorites in both modes

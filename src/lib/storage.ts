@@ -1,43 +1,49 @@
 import "server-only";
-import { createClient } from "@supabase/supabase-js";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { isImageFilename } from "@/lib/image";
 
-function screenshots() {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SECRET_KEY;
-  if (!url || !key) {
-    throw new Error("Supabase Storage is not configured.");
+const contentTypes: Record<string, string> = {
+  jpg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+
+function screenshotPath(filename: string) {
+  if (!isImageFilename(filename)) {
+    throw new Error("Invalid screenshot filename.");
   }
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  }).storage.from("screenshots");
-}
-
-export async function createScreenshotUploadUrl(filename: string) {
-  const { data, error } = await screenshots().createSignedUploadUrl(filename);
-  if (error) throw error;
-  return data.signedUrl;
+  const directory =
+    process.env.SCREENSHOT_STORAGE_DIR || path.join(process.cwd(), "uploads");
+  return path.join(/*turbopackIgnore: true*/ directory, filename);
 }
 
 export async function uploadScreenshot(filename: string, file: File) {
-  const { error } = await screenshots().upload(filename, file, {
-    contentType: file.type,
+  const filePath = screenshotPath(filename);
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, new Uint8Array(await file.arrayBuffer()), {
+    flag: "wx",
   });
-  if (error) throw error;
 }
 
 export async function downloadScreenshot(filename: string) {
-  const { data, error } = await screenshots().download(filename);
-  if (error) throw error;
-  return data;
-}
-
-export async function screenshotDownloadUrl(filename: string) {
-  const { data, error } = await screenshots().createSignedUrl(filename, 60);
-  if (error) throw error;
-  return data.signedUrl;
+  const filePath = screenshotPath(filename);
+  const bytes = await readFile(/*turbopackIgnore: true*/ filePath);
+  const extension = path.extname(filename).slice(1);
+  return new Blob([new Uint8Array(bytes)], {
+    type: contentTypes[extension],
+  });
 }
 
 export async function deleteScreenshot(filename: string) {
-  const { error } = await screenshots().remove([filename]);
-  if (error) throw error;
+  try {
+    await unlink(screenshotPath(filename));
+  } catch (error) {
+    if (
+      !(error instanceof Error && "code" in error && error.code === "ENOENT")
+    ) {
+      throw error;
+    }
+  }
 }

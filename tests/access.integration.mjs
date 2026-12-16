@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { after, before, test } from "node:test";
 import { encode } from "next-auth/jwt";
-import { testDatabase, testStorage } from "./integration-services.mjs";
+import { testDatabase } from "./integration-services.mjs";
 
 const secret = randomBytes(32).toString("base64");
 const authEnabled = process.env.SHELF_TEST_AUTH_DISABLED !== "true";
@@ -18,13 +20,15 @@ let server;
 let origin;
 let output = "";
 let database;
-let storage;
+let directory;
 
 before(async () => {
   await readFile(".next/BUILD_ID");
   database = await testDatabase();
-  storage = await testStorage();
-  storage.files.set(filename, { bytes: image, type: "image/png" });
+  directory = await mkdtemp(path.join(os.tmpdir(), "shelf-access-test-"));
+  const screenshotDirectory = path.join(directory, "uploads");
+  await mkdir(screenshotDirectory);
+  await writeFile(path.join(screenshotDirectory, filename), image);
   const port = await new Promise((resolve, reject) => {
     const socket = createServer();
     socket.on("error", reject);
@@ -49,8 +53,9 @@ before(async () => {
         ...process.env,
         DATABASE_URL: database.databaseUrl,
         DIRECT_URL: database.databaseUrl,
-        SUPABASE_URL: storage.url,
-        SUPABASE_SECRET_KEY: "sb_secret_test",
+        SCREENSHOT_STORAGE_DIR: screenshotDirectory,
+        SUPABASE_URL: "",
+        SUPABASE_SECRET_KEY: "",
         AUTH_ENABLED: String(authEnabled),
         AUTH_SECRET: secret,
         AUTH_GOOGLE_ID: authEnabled ? "integration-test-client" : "",
@@ -87,8 +92,8 @@ after(async () => {
     server.kill("SIGTERM");
     await exited;
   }
-  if (storage) await storage.close();
   if (database) await database.close();
+  if (directory) await rm(directory, { recursive: true, force: true });
 });
 
 test("database tables deny direct public access through row-level security", async () => {
@@ -172,12 +177,11 @@ test(
     assert.match(await page.text(), /Sign out/);
     const screenshot = await fetch(`${origin}/uploads/${filename}`, {
       headers,
-      redirect: "manual",
     });
-    assert.equal(screenshot.status, 302);
+    assert.equal(screenshot.status, 200);
     assert.equal(screenshot.headers.get("cache-control"), "private, no-store");
-    const stored = await fetch(screenshot.headers.get("location"));
-    assert.deepEqual(Buffer.from(await stored.arrayBuffer()), image);
+    assert.equal(screenshot.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await screenshot.arrayBuffer()), image);
     const traversal = await fetch(`${origin}/uploads/not-an-image`, {
       headers,
     });
@@ -210,9 +214,9 @@ test("authenticated mutations require the same origin before processing input", 
     headers: {
       Cookie: value,
       Origin: origin,
-      "Content-Type": "application/json",
+      "Content-Type": "image/png",
     },
-    body: JSON.stringify({ type: "image/png", size: 0 }),
+    body: new Uint8Array(),
   });
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /non-empty/);
@@ -306,7 +310,7 @@ test(
       body: new FormData(),
     });
     assert.equal(upload.status, 400);
-    assert.equal((await upload.json()).error, "Invalid JSON body.");
+    assert.match((await upload.json()).error, /Unsupported image format/);
     const google = await fetch(`${origin}/api/auth/signin/google`);
     assert.equal(google.status, 503);
     assert.equal(

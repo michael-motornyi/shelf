@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { encode } from "next-auth/jwt";
-import { testDatabase, testStorage } from "./integration-services.mjs";
+import { testDatabase } from "./integration-services.mjs";
 
 const secret = "integration_webhook_secret";
 const authSecret = "integration-auth-secret-that-is-long-enough";
@@ -21,20 +21,21 @@ let server;
 let origin;
 let output = "";
 let database;
-let storage;
+let screenshotDirectory;
 
 before(async () => {
   await readFile(".next/BUILD_ID");
   directory = await mkdtemp(path.join(os.tmpdir(), "shelf-telegram-test-"));
   database = await testDatabase();
-  storage = await testStorage();
+  screenshotDirectory = path.join(directory, "uploads");
   const databaseUrl = database.databaseUrl;
   const env = {
     ...process.env,
     DATABASE_URL: databaseUrl,
     DIRECT_URL: databaseUrl,
-    SUPABASE_URL: storage.url,
-    SUPABASE_SECRET_KEY: "sb_secret_test",
+    SCREENSHOT_STORAGE_DIR: screenshotDirectory,
+    SUPABASE_URL: "",
+    SUPABASE_SECRET_KEY: "",
     AUTH_ENABLED: "true",
     AUTH_SECRET: authSecret,
     AUTH_GOOGLE_ID: "integration-test",
@@ -105,7 +106,6 @@ after(async () => {
     server.kill("SIGTERM");
     await exited;
   }
-  if (storage) await storage.close();
   if (database) await database.close();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
@@ -182,18 +182,12 @@ test("rejects oversized Telegram images and retains browser upload behavior", as
   };
   const response = await fetch(`${origin}/api/upload`, {
     method: "POST",
-    headers,
-    body: JSON.stringify({ type: "image/png", size: image.length }),
+    headers: { ...headers, "Content-Type": "image/png" },
+    body: image,
   });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  const { uploadUrl, screenshotId } = await response.json();
-  const uploaded = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: { "Content-Type": "image/png" },
-    body: image,
-  });
-  assert.equal(uploaded.status, 200);
+  const { screenshotId } = await response.json();
   const complete = await fetch(`${origin}/api/upload/complete`, {
     method: "POST",
     headers,
@@ -220,9 +214,9 @@ test("browser uploads reject images larger than the storage limit", async () => 
         salt: "authjs.session-token",
         token: { sub: "integration-test", email: "owner@example.com" },
       })}`,
-      "Content-Type": "application/json",
+      "Content-Type": "image/png",
     },
-    body: JSON.stringify({ type: "image/png", size: 20 * 1024 * 1024 + 1 }),
+    body: Buffer.alloc(20 * 1024 * 1024 + 1),
   });
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /20 MB/);
@@ -265,7 +259,10 @@ test("deleting a movie removes its private screenshot", async () => {
     include: { screenshot: true },
   });
   const filename = movie.screenshot.imageUrl.slice("/uploads/".length);
-  assert.ok(storage.files.has(filename));
+  assert.deepEqual(
+    await readFile(path.join(screenshotDirectory, filename)),
+    image,
+  );
   const response = await fetch(`${origin}/api/movies/${movie.id}`, {
     method: "DELETE",
     headers: {
@@ -278,7 +275,9 @@ test("deleting a movie removes its private screenshot", async () => {
     },
   });
   assert.equal(response.status, 200);
-  assert.equal(storage.files.has(filename), false);
+  await assert.rejects(readFile(path.join(screenshotDirectory, filename)), {
+    code: "ENOENT",
+  });
   assert.equal(
     await prisma.screenshot.findUnique({ where: { id: movie.screenshotId } }),
     null,

@@ -279,18 +279,11 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
         try {
           const response = await fetch("/api/upload", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ type: file.type, size: file.size }),
-          });
-          const data = await response.json();
-          if (!response.ok) throw new Error(data.error || "Upload failed.");
-          const uploaded = await fetch(data.uploadUrl, {
-            method: "PUT",
             headers: { "Content-Type": file.type },
             body: file,
           });
-          if (!uploaded.ok)
-            throw new Error("Could not upload the image to storage.");
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Upload failed.");
           const completed = await fetch("/api/upload/complete", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
