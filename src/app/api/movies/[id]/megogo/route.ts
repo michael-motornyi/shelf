@@ -1,5 +1,5 @@
 import { requireApiAccess } from "@/lib/access";
-import { findMegogoTitle } from "@/lib/megogo";
+import { findMegogoTitle, MegogoCatalogRegionError } from "@/lib/megogo";
 import { prisma } from "@/lib/prisma";
 import type { StreamingAvailability } from "@/lib/streaming-availability";
 
@@ -28,7 +28,12 @@ export async function GET(
   } catch (error) {
     console.error("MEGOGO availability lookup failed:", error);
     return Response.json(
-      { error: "Unable to check MEGOGO availability. Please try again later." },
+      {
+        error:
+          error instanceof MegogoCatalogRegionError
+            ? error.message
+            : "Unable to check MEGOGO availability. Please try again later.",
+      },
       { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }

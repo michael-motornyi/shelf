@@ -9,9 +9,9 @@ const card = (id, year = 2021, title = "Дюна") => `
     <span class="video-year">${year}</span>
   </div>`;
 const search = (cards, next = "") =>
-  new Response(`<section class="searchVideoCatalog_v1">${cards}
+  new Response(`<html data-geo="ua"><section class="searchVideoCatalog_v1">${cards}
     ${next ? `<a data-page-more="${next}"></a>` : ""}
-  </section>`);
+  </section></html>`);
 const detail = (name = "Dune", type = "video.movie", regions = ["ua"]) =>
   new Response(
     `<script type="application/ld+json">${JSON.stringify({
@@ -71,7 +71,7 @@ test("MEGOGO reports provider errors rather than false absence", async () => {
       movie,
       async () =>
         new Response(
-          '<div class="search-not-found js-search-not-found"></div>',
+          '<html data-geo="ua"><div class="search-not-found js-search-not-found"></div></html>',
         ),
     ),
     null,
@@ -95,4 +95,27 @@ test("MEGOGO reports provider errors rather than false absence", async () => {
     ),
     /unrecognized title/,
   );
+});
+
+test("MEGOGO reports an incomplete regional catalog instead of false absence", async () => {
+  for (const html of [
+    '<html data-geo="de"><div class="search-not-found js-search-not-found"></div></html>',
+    '<html><div class="search-not-found js-search-not-found"></div></html>',
+  ]) {
+    await assert.rejects(
+      findMegogoTitle(movie, async () => new Response(html)),
+      /Ukrainian catalog cannot be checked/,
+    );
+  }
+});
+
+test("MEGOGO keeps a confirmed Ukrainian match from another catalog", async () => {
+  const result = await findMegogoTitle(movie, async (url) =>
+    url.pathname === "/ua/search-extended"
+      ? new Response(
+          `<html data-geo="de"><section class="searchVideoCatalog_v1">${card(1)}</section></html>`,
+        )
+      : detail(),
+  );
+  assert.equal(result, "https://megogo.net/ua/view/1-dune.html");
 });

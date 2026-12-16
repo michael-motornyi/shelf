@@ -1,4 +1,16 @@
+import { z } from "zod";
+import {
+  findMegogoTitle,
+  MegogoCatalogRegionError,
+} from "../../src/lib/megogo.ts";
+
 type Fetch = typeof globalThis.fetch;
+
+const MegogoMovieSchema = z.object({
+  title: z.string(),
+  releaseYear: z.number().int().nullable(),
+  mediaType: z.enum(["MOVIE", "TV_SHOW"]),
+});
 
 export function installApi(supabaseUrl: string, publishableKey: string) {
   const originalFetch = globalThis.fetch.bind(globalThis);
@@ -112,6 +124,72 @@ export function createTvFetch(
       if (!Array.isArray(movies) || movies.length !== 1)
         return apiError("Movie not found.", 404);
       return Response.json({ success: true });
+    }
+
+    if (
+      match?.[2] === "megogo" &&
+      method === "GET" &&
+      location.origin === "https://appassets.androidplatform.net"
+    ) {
+      try {
+        const target = new URL("/rest/v1/MovieItem", supabaseUrl);
+        target.searchParams.set("id", `eq.${decodeURIComponent(match[1])}`);
+        target.searchParams.set("select", "title,releaseYear,mediaType");
+        const response = await request(target, { headers, signal });
+        if (!response.ok)
+          return apiError("Unable to load the title.", response.status);
+        const movies = z.array(MegogoMovieSchema).parse(await response.json());
+        if (movies.length !== 1) return apiError("Movie not found.", 404);
+
+        const proxyRequest: Fetch = async (input, init) => {
+          const source = new URL(
+            input instanceof Request ? input.url : input.toString(),
+          );
+          if (source.origin !== "https://megogo.net")
+            throw new Error("Invalid MEGOGO request.");
+          const proxy = new URL(`/__megogo${source.pathname}`, location.origin);
+          proxy.search = source.search;
+          const controller = new AbortController();
+          const sources = [signal, init?.signal].filter(
+            (value): value is AbortSignal => value != null,
+          );
+          const abort = () => controller.abort();
+          for (const sourceSignal of sources) {
+            if (sourceSignal.aborted) abort();
+            else sourceSignal.addEventListener("abort", abort, { once: true });
+          }
+          try {
+            const result = await request(proxy, {
+              ...init,
+              signal: controller.signal,
+            });
+            const body = await result.text();
+            return new Response(body, {
+              status: result.status,
+              statusText: result.statusText,
+              headers: result.headers,
+            });
+          } finally {
+            for (const sourceSignal of sources)
+              sourceSignal.removeEventListener("abort", abort);
+          }
+        };
+        const link = await findMegogoTitle(movies[0], proxyRequest);
+        return Response.json({
+          availability: link
+            ? { status: "available", url: link }
+            : { status: "not_found" },
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        console.error("MEGOGO availability lookup failed:", error);
+        return apiError(
+          error instanceof MegogoCatalogRegionError
+            ? error.message
+            : "Unable to check MEGOGO availability. Please try again later.",
+          502,
+        );
+      }
     }
 
     if (match?.[2] && method === "GET") {

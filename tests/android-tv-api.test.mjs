@@ -107,7 +107,7 @@ test("TV provider requests use the edge function and propagate failures", async 
     "public-key",
   );
 
-  for (const kind of ["details", "megogo"]) {
+  for (const kind of ["details", "filmix", "uaflix"]) {
     const response = await fetchTv(`/api/movies/movie1/${kind}`);
     assert.equal(response.status, 503);
     const call = calls.at(-1);
@@ -115,6 +115,113 @@ test("TV provider requests use the edge function and propagate failures", async 
     assert.equal(call.url.searchParams.get("id"), "movie1");
     assert.equal(call.url.searchParams.get("kind"), kind);
   }
+});
+
+test("TV checks MEGOGO through the device instead of the edge function", async () => {
+  const calls = [];
+  const fetchTv = createTvFetch(
+    async (url, init) => {
+      const target = new URL(url);
+      calls.push({ target, init });
+      if (target.hostname === "example.supabase.co") {
+        return Response.json([
+          { title: "Friends", releaseYear: 1994, mediaType: "TV_SHOW" },
+        ]);
+      }
+      if (target.pathname === "/__megogo/ua/search-extended") {
+        return new Response(`<html data-geo="ua">
+          <section class="searchVideoCatalog_v1">
+            <div class="card videoItem" data-obj-id="7689115" data-title="Друзі">
+              <a href="/ua/view/7689115-druzi.html"></a>
+              <span class="video-year">1994</span>
+            </div>
+          </section></html>`);
+      }
+      return new Response(`<meta property="og:type" content="video.episode">
+        <script type="application/ld+json">${JSON.stringify({
+          "@type": "VideoObject",
+          name: "Друзі",
+          alternativeHeadline: "Friends",
+          regionsAllowed: ["ua"],
+        })}</script>`);
+    },
+    "https://example.supabase.co",
+    "public-key",
+  );
+  const result = await fetchTv("/api/movies/movie1/megogo");
+  assert.deepEqual(await result.json(), {
+    availability: {
+      status: "available",
+      url: "https://megogo.net/ua/view/7689115-druzi.html",
+    },
+  });
+  assert.equal(calls[0].target.pathname, "/rest/v1/MovieItem");
+  assert.equal(calls[0].target.searchParams.get("id"), "eq.movie1");
+  assert.equal(calls[1].target.searchParams.get("q"), "Friends");
+  assert.equal(
+    calls[2].target.pathname,
+    "/__megogo/ua/view/7689115-druzi.html",
+  );
+  assert.equal(calls[1].init.headers, undefined);
+  assert.equal(
+    calls.some(({ target }) => target.pathname.includes("/functions/v1/")),
+    false,
+  );
+});
+
+test("TV reports MEGOGO regional and network errors", async () => {
+  for (const response of [
+    () =>
+      new Response(
+        '<html data-geo="de"><div class="search-not-found js-search-not-found"></div></html>',
+      ),
+    () => new Response("offline", { status: 502 }),
+  ]) {
+    const fetchTv = createTvFetch(
+      async (url) =>
+        new URL(url).hostname === "example.supabase.co"
+          ? Response.json([
+              { title: "Friends", releaseYear: 1994, mediaType: "TV_SHOW" },
+            ])
+          : response(),
+      "https://example.supabase.co",
+      "public-key",
+    );
+    const result = await fetchTv("/api/movies/movie1/megogo");
+    assert.equal(result.status, 502);
+    assert.match((await result.json()).error, /MEGOGO/);
+  }
+});
+
+test("TV cancels an in-flight MEGOGO request when navigation is cancelled", async () => {
+  const controller = new AbortController();
+  let started;
+  const ready = new Promise((resolve) => {
+    started = resolve;
+  });
+  const fetchTv = createTvFetch(
+    async (url, init) => {
+      if (new URL(url).hostname === "example.supabase.co") {
+        return Response.json([
+          { title: "Friends", releaseYear: 1994, mediaType: "TV_SHOW" },
+        ]);
+      }
+      started();
+      return new Promise((_, reject) => {
+        init.signal.addEventListener("abort", () =>
+          reject(new DOMException("Aborted", "AbortError")),
+        );
+      });
+    },
+    "https://example.supabase.co",
+    "public-key",
+  );
+  const result = fetchTv("/api/movies/movie1/megogo", {
+    signal: controller.signal,
+  });
+  await ready;
+  controller.abort();
+  await assert.rejects(result, { name: "AbortError" });
 });
 
 test("TV does not request YouTube availability", async () => {

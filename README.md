@@ -70,6 +70,8 @@ regional availability, and sign-in depend on the device and Netflix.
 On Android TV, Filmix title badges open the matched title in Filmix UHD when
 installed, or fall back to the Filmix website when the app cannot handle the
 link. Filmix UHD playback and sign-in depend on the app and device.
+UAFLIX title badges likewise open the matched title in UAFLIX TV when installed,
+with a browser fallback.
 
 The web shelf, web TV interface, and standalone Android TV app check for
 collection changes every 30 seconds while visible, and when returning to the
@@ -82,7 +84,9 @@ visible with an error until a refresh succeeds.
 
 The Android app always opens the TV interface and connects directly to the
 existing Supabase project. It does not need the Next.js server. Google sign-in
-is not implemented yet.
+is not implemented yet. MEGOGO availability checks connect directly from the TV,
+sending the title to MEGOGO and using the TV's network location. A Ukrainian
+catalog check requires MEGOGO to identify that connection as being in Ukraine.
 
 **Important:** Until sign-in is added, anyone on the internet with the
 project's public key can read and delete titles and change watched status. The
@@ -367,6 +371,10 @@ rental, and purchase listings all count. The first search page with a matching
 title is checked for ambiguity; at most five pages are searched, and an
 incomplete check is reported as an error. Badges link to MEGOGO title pages;
 availability and pricing can change, and playback may require payment.
+MEGOGO search results depend on the lookup's network location: the server for
+the web app, and the TV for the standalone Android app. If another region's
+catalog is returned, a missing match is reported as an incomplete check rather
+than unavailable in Ukraine.
 Badges wrap on narrow covers rather than shrinking or overflowing.
 Filmix, UAFlix, and MEGOGO badges use the images in `public/sources/`.
 Ratings are from TMDB, not IMDb, and also appear with a star on list cards.

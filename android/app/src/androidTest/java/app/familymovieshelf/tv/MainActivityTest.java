@@ -56,4 +56,48 @@ public class MainActivityTest extends AndroidTestCase {
             assertNull(MainActivity.filmixIntent(Uri.parse(link)));
         }
     }
+
+    public void testUaflixTitleLinksOpenMatchedTitleInTvApp() {
+        Intent intent = MainActivity.uaflixIntent(Uri.parse("https://app.uafix.net/title/62296"));
+        assertNotNull(intent);
+        assertEquals(Intent.ACTION_VIEW, intent.getAction());
+        assertEquals("net.uaflix.tv", intent.getPackage());
+        assertEquals("uaflix://title/62296", intent.getData().toString());
+    }
+
+    public void testUaflixIntentRejectsUnrelatedOrInvalidLinks() {
+        for (String link : new String[]{
+                "https://evil.example/title/62296",
+                "http://app.uafix.net/title/62296",
+                "https://app.uafix.net:444/title/62296",
+                "https://app.uafix.net/title/0",
+                "https://app.uafix.net/title/62296/extra",
+                "https://app.uafix.net/title/62296?other=true",
+                "https://app.uafix.net/title/62296#other",
+                "https://app.uafix.net/title/%36%32%32%39%36"
+        }) {
+            assertNull(MainActivity.uaflixIntent(Uri.parse(link)));
+        }
+    }
+
+    public void testMegogoRequestsOnlyAllowCatalogPaths() {
+        Uri search = Uri.parse("https://appassets.androidplatform.net/__megogo/ua/search-extended"
+                + "?q=Friends&tab=video&pageToken=next");
+        assertEquals("https://megogo.net/ua/search-extended?q=Friends&tab=video&pageToken=next",
+                MainActivity.megogoUrl(search).toString());
+        Uri title = Uri.parse("https://appassets.androidplatform.net/__megogo/ua/view/7689115-druzi.html");
+        assertEquals("https://megogo.net/ua/view/7689115-druzi.html",
+                MainActivity.megogoUrl(title).toString());
+        for (String invalid : new String[]{
+                "https://evil.example/__megogo/ua/search-extended?q=Friends&tab=video",
+                "http://appassets.androidplatform.net/__megogo/ua/search-extended?q=Friends&tab=video",
+                "https://appassets.androidplatform.net:444/__megogo/ua/search-extended?q=Friends&tab=video",
+                "https://appassets.androidplatform.net/__megogo/ua/search-extended?q=Friends&q=Other&tab=video",
+                "https://appassets.androidplatform.net/__megogo/ua/search-extended?q=Friends&tab=video&url=evil",
+                "https://appassets.androidplatform.net/__megogo/ua/view/7689115-druzi.html?url=evil",
+                "https://appassets.androidplatform.net/__megogo/ua/account"
+        }) {
+            assertNull(MainActivity.megogoUrl(Uri.parse(invalid)));
+        }
+    }
 }

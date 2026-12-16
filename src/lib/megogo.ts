@@ -3,6 +3,13 @@ import type { Movie } from "./movie-filters.ts";
 import { normalizeTitle } from "./movie-title.ts";
 
 const website = "https://megogo.net";
+export class MegogoCatalogRegionError extends Error {
+  constructor() {
+    super("MEGOGO's Ukrainian catalog cannot be checked from this location.");
+    this.name = "MegogoCatalogRegionError";
+  }
+}
+
 const VideoSchema = z.object({
   "@type": z.literal("VideoObject"),
   name: z.string(),
@@ -20,6 +27,11 @@ export async function findMegogoTitle(
   const matches = new Set<string>();
   const tokens = new Set<string>();
   let token: string | null = null;
+  let incompleteRegion = false;
+  const noMatch = () => {
+    if (incompleteRegion) throw new MegogoCatalogRegionError();
+    return null;
+  };
 
   for (let page = 0; page < 5; page++) {
     const url = new URL("/ua/search-extended", website);
@@ -36,6 +48,8 @@ export async function findMegogoTitle(
         `MEGOGO catalog lookup failed (HTTP ${response.status}).`,
       );
     const html = await response.text();
+    const region = html.match(/<html\b[^>]*\bdata-geo="([^"]+)"/i)?.[1];
+    if (region?.toLowerCase() !== "ua") incompleteRegion = true;
     const section = html.match(
       /<section\b[^>]*\bsearchVideoCatalog_v1\b[^>]*>[\s\S]*?<\/section>/,
     )?.[0];
@@ -104,15 +118,15 @@ export async function findMegogoTitle(
         }),
       );
       for (const result of results) if (result) matches.add(result);
-      if (matches.size > 1) return null;
+      if (matches.size > 1) return noMatch();
     }
     if (matches.size === 1) return [...matches][0];
     token = section.match(/\bdata-page-more="([^"]+)"/)?.[1] ?? null;
-    if (!token) return [...matches][0] ?? null;
+    if (!token) return noMatch();
     if (tokens.has(token))
       throw new Error("MEGOGO returned a repeated search cursor.");
     tokens.add(token);
   }
   if (token) throw new Error("MEGOGO search has too many results to check.");
-  return [...matches][0] ?? null;
+  return noMatch();
 }

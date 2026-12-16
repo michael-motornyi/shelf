@@ -1,5 +1,8 @@
 import { findFilmixTitle } from "../../../src/lib/filmix.ts";
-import { findMegogoTitle } from "../../../src/lib/megogo.ts";
+import {
+  findMegogoTitle,
+  MegogoCatalogRegionError,
+} from "../../../src/lib/megogo.ts";
 import { findTmdbDetails, findTmdbPoster } from "../../../src/lib/tmdb.ts";
 import { findUaflixTitle } from "../../../src/lib/uaflix.ts";
 
@@ -83,7 +86,12 @@ Deno.serve(async (request) => {
   } catch (error) {
     console.error("TV provider lookup failed:", error);
     return json(
-      { error: "Unable to load movie information. Please try again." },
+      {
+        error:
+          error instanceof MegogoCatalogRegionError
+            ? error.message
+            : "Unable to load movie information. Please try again.",
+      },
       502,
     );
   }
