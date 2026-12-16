@@ -1,4 +1,5 @@
 import { findFilmixTitle } from "../../../src/lib/filmix.ts";
+import { findMegogoTitle } from "../../../src/lib/megogo.ts";
 import { findTmdbDetails, findTmdbPoster } from "../../../src/lib/tmdb.ts";
 import { findUaflixTitle } from "../../../src/lib/uaflix.ts";
 
@@ -27,7 +28,7 @@ Deno.serve(async (request) => {
     !id ||
     !/^[a-zA-Z0-9_-]{1,128}$/.test(id) ||
     !kind ||
-    !["details", "poster", "filmix", "uaflix"].includes(kind)
+    !["details", "poster", "filmix", "uaflix", "megogo"].includes(kind)
   ) {
     return json({ error: "Invalid lookup." }, 400);
   }
@@ -54,7 +55,7 @@ Deno.serve(async (request) => {
       return json({ error: "Movie not found." }, 404);
     }
     const movie = movies[0];
-    if (kind === "filmix" || kind === "uaflix") {
+    if (kind === "filmix" || kind === "uaflix" || kind === "megogo") {
       const link =
         kind === "filmix"
           ? await findFilmixTitle(
@@ -64,7 +65,9 @@ Deno.serve(async (request) => {
                 ?.split(",")
                 .map((origin) => origin.trim()),
             )
-          : await findUaflixTitle(movie);
+          : kind === "uaflix"
+            ? await findUaflixTitle(movie)
+            : await findMegogoTitle(movie);
       return json({
         availability: link
           ? { status: "available", url: link }

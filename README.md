@@ -57,8 +57,8 @@ Each title opens as a separate page at `/tv/movie/<id>`; browser Back and
 Forward and reloading the URL are supported. A removed title shows an explicit
 notice and a way back to the collection.
 The TV detail page fills the screen; the poster fills its panel and may be
-cropped. Title and sources appear above type and year, with the trailer,
-watched control, and delete action above the cast. Deletion requires
+cropped. Watched and delete controls appear beside the title, with the trailer
+and sources above the cast. Deletion requires
 confirmation. The trailer is initially focused when available; otherwise focus
 starts on the watched control. Its Netflix badge
 looks up an exact Netflix title ID using the matched TMDB ID and Wikidata; when
@@ -100,7 +100,7 @@ To prepare Supabase:
    settings. Never put the token or a Supabase secret/service-role key in the APK.
 3. Link the Supabase CLI to the project and run
    `supabase functions deploy tv-lookup --no-verify-jwt`. The anonymous function
-   uses the existing matching logic for TMDB, Filmix and UAFlix. Its public
+   uses the existing matching logic for TMDB, Filmix, UAFlix and MEGOGO. Its public
    availability is intentional until sign-in is implemented.
 
 To build the APK, install JDK 17, Android SDK Platform 36 and Build Tools 36.1.0,
@@ -360,8 +360,15 @@ release year when known, and movie/series type, and require an explicit
 `has_playback: true` without an announcement flag. Paginated results are checked
 for ambiguous matches before showing a badge. Detail badges link to the matching
 `app.uafix.net/title/<id>` page; no account or playback streams are accessed.
-UAFlix failures remain separate from Filmix and TMDB failures. Three-provider
-badges wrap on narrow covers rather than shrinking or overflowing.
+UAFlix failures remain separate from Filmix and TMDB failures.
+MEGOGO checks its public Ukrainian catalog for an exact title or original title,
+year when known, type, and Ukrainian regional availability. Subscription,
+rental, and purchase listings all count. The first search page with a matching
+title is checked for ambiguity; at most five pages are searched, and an
+incomplete check is reported as an error. Badges link to MEGOGO title pages;
+availability and pricing can change, and playback may require payment.
+Badges wrap on narrow covers rather than shrinking or overflowing.
+Filmix, UAFlix, and MEGOGO badges use the images in `public/sources/`.
 Ratings are from TMDB, not IMDb, and also appear with a star on list cards.
 Unrated or unavailable titles do not show a fabricated rating.
 Cast members appear in a horizontally scrollable row with TMDB headshots,
@@ -372,13 +379,13 @@ Only the title/year/type needed for matching, optional selected TMDB ID and sour
 and record identifiers/timestamps are stored for saved movies; descriptive
 metadata and OCR summaries are not stored. Search matches saved titles only.
 The collection opens on **Unwatched** and **Availability: Available**, showing only
-titles confirmed on at least one of Netflix (Ukraine), Filmix, or UAFlix.
+titles found on at least one of Netflix (Ukraine), Filmix, UAFlix, or MEGOGO.
 Availability uses Available/All radio buttons; select **All** to include titles
 with no confirmed availability, including pending or failed checks. Confirmed
 titles appear as soon as any source responds positively, without waiting for
 other sources. A loading message distinguishes pending checks from no matches.
 **Sources** is a multi-select dropdown styled like Genre, offering Netflix,
-Filmix, and UAFlix. Selected sources match **any** checked source; **Any source**
+Filmix, UAFlix, and MEGOGO. Selected sources match **any** checked source; **Any source**
 clears the selection. A source selection requires confirmed availability on one
 of those sources, even with Availability set to All. To include unchecked titles,
 select All and clear Sources. Pending checks consider only the selected sources.

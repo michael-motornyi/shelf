@@ -16,12 +16,14 @@ export function MovieCarousel({
   netflixWatchUrl,
   filmixUrl,
   uaflixUrl,
+  megogoUrl,
 }: {
   id: string;
   title: string;
   netflixWatchUrl: string | null;
   filmixUrl: string | null;
   uaflixUrl: string | null;
+  megogoUrl: string | null;
 }) {
   const [gallery, setGallery] = useState<Gallery>({ status: "loading" });
   const [index, setIndex] = useState(0);
@@ -143,6 +145,7 @@ export function MovieCarousel({
         netflixWatchUrl={netflixWatchUrl}
         filmixUrl={filmixUrl}
         uaflixUrl={uaflixUrl}
+        megogoUrl={megogoUrl}
         linked
       />
       <dialog

@@ -2,7 +2,10 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   images: {
-    localPatterns: [{ pathname: "/icon.png", search: "" }],
+    localPatterns: [
+      { pathname: "/icon.png", search: "" },
+      { pathname: "/sources/*", search: "" },
+    ],
     remotePatterns: [
       {
         protocol: "https",

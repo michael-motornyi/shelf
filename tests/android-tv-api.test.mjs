@@ -107,11 +107,29 @@ test("TV provider requests use the edge function and propagate failures", async 
     "public-key",
   );
 
-  const response = await fetchTv("/api/movies/movie1/details");
-  assert.equal(response.status, 503);
-  assert.equal(calls[0].url.pathname, "/functions/v1/tv-lookup");
-  assert.equal(calls[0].url.searchParams.get("id"), "movie1");
-  assert.equal(calls[0].url.searchParams.get("kind"), "details");
+  for (const kind of ["details", "megogo"]) {
+    const response = await fetchTv(`/api/movies/movie1/${kind}`);
+    assert.equal(response.status, 503);
+    const call = calls.at(-1);
+    assert.equal(call.url.pathname, "/functions/v1/tv-lookup");
+    assert.equal(call.url.searchParams.get("id"), "movie1");
+    assert.equal(call.url.searchParams.get("kind"), kind);
+  }
+});
+
+test("TV does not request YouTube availability", async () => {
+  let called = false;
+  const fetchTv = createTvFetch(
+    async () => {
+      called = true;
+      return Response.json({});
+    },
+    "https://example.supabase.co",
+    "public-key",
+  );
+  const response = await fetchTv("/api/movies/movie1/youtube");
+  assert.equal(response.status, 404);
+  assert.equal(called, false);
 });
 
 test("unrelated fetches are not rewritten", async () => {

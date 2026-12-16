@@ -31,7 +31,7 @@ export function createTvFetch(
       Authorization: `Bearer ${publishableKey}`,
     });
     const match = url.pathname.match(
-      /^\/api\/movies\/([^/]+)(?:\/(details|poster|filmix|uaflix))?$/,
+      /^\/api\/movies\/([^/]+)(?:\/(details|poster|filmix|uaflix|megogo))?$/,
     );
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);

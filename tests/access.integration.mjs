@@ -123,6 +123,7 @@ test(
       ["/api/movies/missing/details", "GET"],
       ["/api/movies/missing/filmix", "GET"],
       ["/api/movies/missing/uaflix", "GET"],
+      ["/api/movies/missing/megogo", "GET"],
       ["/api/movies/missing/images", "GET"],
       ["/api/movies/missing/poster", "GET"],
       ["/api/movies/missing", "PATCH"],

@@ -100,6 +100,7 @@ export default function TvInterface({
   const [trailerPlaying, setTrailerPlaying] = useState(false);
   const [filmix, setFilmix] = useState<StreamingAvailability | undefined>();
   const [uaflix, setUaflix] = useState<StreamingAvailability | undefined>();
+  const [megogo, setMegogo] = useState<StreamingAvailability | undefined>();
   const [actionError, setActionError] = useState("");
   const [refreshError, setRefreshError] = useState("");
   const [netflixLink, setNetflixLink] = useState<{
@@ -166,6 +167,7 @@ export default function TvInterface({
               catalog[movie.id]?.netflix,
               catalog[movie.id]?.filmix,
               catalog[movie.id]?.uaflix,
+              catalog[movie.id]?.megogo,
             ].some((source) => source?.status === "available"),
           )
         : matchingMovies,
@@ -185,6 +187,7 @@ export default function TvInterface({
         catalog[movie.id]?.netflix,
         catalog[movie.id]?.filmix,
         catalog[movie.id]?.uaflix,
+        catalog[movie.id]?.megogo,
       ].some((source) => source?.status === "loading"),
     );
   const availabilityErrors = availableOnly
@@ -195,6 +198,7 @@ export default function TvInterface({
               catalog[movie.id]?.netflix,
               catalog[movie.id]?.filmix,
               catalog[movie.id]?.uaflix,
+              catalog[movie.id]?.megogo,
             ].flatMap((source) =>
               source?.status === "unavailable" ? [source.message] : [],
             ),
@@ -354,7 +358,7 @@ export default function TvInterface({
     const pending = moviesRef.current.filter((movie) => {
       return (
         currentIds.has(movie.id) &&
-        (["filmix", "uaflix"] as const).some((provider) => {
+        (["filmix", "uaflix", "megogo"] as const).some((provider) => {
           const requestId = `${provider}:${movie.id}`;
           return (
             !completedSourceChecks.current.has(requestId) &&
@@ -368,7 +372,7 @@ export default function TvInterface({
 
     async function loadSource(
       movie: Movie,
-      provider: "filmix" | "uaflix",
+      provider: "filmix" | "uaflix" | "megogo",
       requestId: string,
     ) {
       let check: CatalogInfo["filmix"];
@@ -401,15 +405,11 @@ export default function TvInterface({
       if (controller.signal.aborted) return;
       completedSourceChecks.current.add(requestId);
       catalogRequests.current.delete(requestId);
-      updateCatalog(
-        setCatalog,
-        movie.id,
-        provider === "filmix" ? { filmix: check } : { uaflix: check },
-      );
+      updateCatalog(setCatalog, movie.id, { [provider]: check });
     }
 
     for (const movie of pending) {
-      for (const provider of ["filmix", "uaflix"] as const) {
+      for (const provider of ["filmix", "uaflix", "megogo"] as const) {
         const requestId = `${provider}:${movie.id}`;
         if (
           completedSourceChecks.current.has(requestId) ||
@@ -424,7 +424,7 @@ export default function TvInterface({
     return () => {
       controller.abort();
       for (const movie of pending) {
-        for (const provider of ["filmix", "uaflix"] as const) {
+        for (const provider of ["filmix", "uaflix", "megogo"] as const) {
           catalogRequests.current.delete(`${provider}:${movie.id}`);
         }
       }
@@ -466,6 +466,7 @@ export default function TvInterface({
     setTrailerPlaying(false);
     setFilmix(undefined);
     setUaflix(undefined);
+    setMegogo(undefined);
     setActionError("");
     const controller = new AbortController();
 
@@ -500,7 +501,7 @@ export default function TvInterface({
     }
 
     async function loadAvailability(
-      provider: "filmix" | "uaflix",
+      provider: "filmix" | "uaflix" | "megogo",
       setAvailability: (availability: StreamingAvailability) => void,
     ) {
       try {
@@ -532,6 +533,7 @@ export default function TvInterface({
     void loadDetails();
     void loadAvailability("filmix", setFilmix);
     void loadAvailability("uaflix", setUaflix);
+    void loadAvailability("megogo", setMegogo);
 
     requestAnimationFrame(() => {
       if (initialDetailFocusPending.current) {
@@ -1227,28 +1229,48 @@ export default function TvInterface({
               <div ref={detailContent} className="tv-dialog-content">
                 <div className="tv-title-row">
                   <h1 id="tv-details-title">{selected.title}</h1>
-                  {detailsState.status === "ready" && detailsState.details && (
-                    <StreamingBadges
-                      netflixWatchUrl={
-                        detailsState.details.netflixAvailable
-                          ? (netflixLink?.url ??
-                            netflixSearchUrl(detailsState.details.title))
-                          : null
+                  <div className="tv-title-actions">
+                    <button
+                      ref={watchedButton}
+                      type="button"
+                      className="tv-watched-action tv-icon-action tv-focusable"
+                      data-tv-initial-focus
+                      disabled={updatingWatched || deleting}
+                      aria-label={
+                        updatingWatched
+                          ? "Saving watched status"
+                          : selected.watched
+                            ? "Mark as unwatched"
+                            : "Mark as watched"
                       }
-                      netflixLabel={
-                        netflixLink && !netflixLink.search
-                          ? "Open this title on Netflix"
-                          : "Search Netflix for this title"
+                      title={
+                        selected.watched
+                          ? "Mark as unwatched"
+                          : "Mark as watched"
                       }
-                      filmixUrl={
-                        filmix?.status === "available" ? filmix.url : null
-                      }
-                      uaflixUrl={
-                        uaflix?.status === "available" ? uaflix.url : null
-                      }
-                      linked
-                    />
-                  )}
+                      onClick={() => void toggleWatched()}
+                    >
+                      {selected.watched ? (
+                        <EyeOff size={20} aria-hidden="true" />
+                      ) : (
+                        <Eye size={20} aria-hidden="true" />
+                      )}
+                    </button>
+                    <button
+                      ref={deleteButton}
+                      type="button"
+                      className="tv-delete-action tv-icon-action tv-focusable"
+                      disabled={updatingWatched}
+                      aria-label="Delete"
+                      title="Delete from collection"
+                      onClick={() => {
+                        setActionError("");
+                        setConfirmingDelete(true);
+                      }}
+                    >
+                      <Trash2 size={20} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
                 <p className="tv-eyebrow">
                   {selected.mediaType === "MOVIE" ? "MOVIE" : "TV SERIES"}
@@ -1267,6 +1289,11 @@ export default function TvInterface({
                   <output className="tv-detail-message">
                     Netflix title lookup failed. Netflix search will be used.
                   </output>
+                )}
+                {megogo?.status === "unavailable" && (
+                  <p className="tv-detail-message tv-error" role="alert">
+                    {megogo.message}
+                  </p>
                 )}
                 {detailsState.status === "loading" && (
                   <output className="tv-detail-message">
@@ -1306,44 +1333,30 @@ export default function TvInterface({
                       )}
                     </section>
                   )}
-                  <button
-                    ref={watchedButton}
-                    type="button"
-                    className="tv-watched-action tv-icon-action tv-focusable"
-                    data-tv-initial-focus
-                    disabled={updatingWatched || deleting}
-                    aria-label={
-                      updatingWatched
-                        ? "Saving watched status"
-                        : selected.watched
-                          ? "Mark as unwatched"
-                          : "Mark as watched"
+                  <StreamingBadges
+                    netflixWatchUrl={
+                      detailsState.status === "ready" &&
+                      detailsState.details?.netflixAvailable
+                        ? (netflixLink?.url ??
+                          netflixSearchUrl(detailsState.details.title))
+                        : null
                     }
-                    title={
-                      selected.watched ? "Mark as unwatched" : "Mark as watched"
+                    netflixLabel={
+                      netflixLink && !netflixLink.search
+                        ? "Open this title on Netflix"
+                        : "Search Netflix for this title"
                     }
-                    onClick={() => void toggleWatched()}
-                  >
-                    {selected.watched ? (
-                      <EyeOff size={20} aria-hidden="true" />
-                    ) : (
-                      <Eye size={20} aria-hidden="true" />
-                    )}
-                  </button>
-                  <button
-                    ref={deleteButton}
-                    type="button"
-                    className="tv-delete-action tv-icon-action tv-focusable"
-                    disabled={updatingWatched}
-                    aria-label="Delete"
-                    title="Delete from collection"
-                    onClick={() => {
-                      setActionError("");
-                      setConfirmingDelete(true);
-                    }}
-                  >
-                    <Trash2 size={20} aria-hidden="true" />
-                  </button>
+                    filmixUrl={
+                      filmix?.status === "available" ? filmix.url : null
+                    }
+                    uaflixUrl={
+                      uaflix?.status === "available" ? uaflix.url : null
+                    }
+                    megogoUrl={
+                      megogo?.status === "available" ? megogo.url : null
+                    }
+                    linked
+                  />
                 </div>
                 {actionError && !confirmingDelete && (
                   <p className="tv-detail-message tv-error" role="alert">

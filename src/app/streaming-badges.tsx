@@ -1,31 +1,40 @@
+import Image from "next/image";
 import { NetflixBadge } from "./netflix-badge";
 
 export function StreamingBadges({
   netflixWatchUrl,
   filmixUrl,
   uaflixUrl,
+  megogoUrl,
   netflixLabel,
   linked = false,
 }: {
   netflixWatchUrl: string | null;
   filmixUrl: string | null;
   uaflixUrl: string | null;
+  megogoUrl: string | null;
   netflixLabel?: string;
   linked?: boolean;
 }) {
-  if (!netflixWatchUrl && !filmixUrl && !uaflixUrl) return null;
+  if (!netflixWatchUrl && !filmixUrl && !uaflixUrl && !megogoUrl) return null;
   const providers = [
     {
       name: "Filmix",
       className: "filmix-badge",
       url: filmixUrl,
-      path: "M5 0h15v5H10v5h8v5h-8v9H5z",
+      image: "/sources/filmix.jpg",
     },
     {
       name: "UAFlix",
       className: "uaflix-badge",
       url: uaflixUrl,
-      path: "M4 0h5v15a3 3 0 0 0 6 0V0h5v15a8 8 0 0 1-16 0z",
+      image: "/sources/uaflix.jpg",
+    },
+    {
+      name: "MEGOGO",
+      className: "megogo-badge",
+      url: megogoUrl,
+      image: "/sources/megogo.png",
     },
   ];
   return (
@@ -41,15 +50,10 @@ export function StreamingBadges({
         const content = (
           <>
             <span className="sr-only">Available on {provider.name}</span>
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d={provider.path} />
-            </svg>
+            <Image src={provider.image} alt="" width={44} height={44} />
+            <span className="streaming-badge-name" aria-hidden="true">
+              {provider.name}
+            </span>
           </>
         );
         return linked ? (

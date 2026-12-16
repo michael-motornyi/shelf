@@ -9,6 +9,7 @@ export type CatalogInfo = {
   netflix: SourceCheck;
   filmix: SourceCheck;
   uaflix: SourceCheck;
+  megogo: SourceCheck;
 };
 
 export type CatalogState = Record<string, CatalogInfo>;
@@ -20,6 +21,7 @@ export function emptyCatalogInfo(): CatalogInfo {
     netflix: { status: "loading" },
     filmix: { status: "loading" },
     uaflix: { status: "loading" },
+    megogo: { status: "loading" },
   };
 }
 

@@ -1010,9 +1010,13 @@ main {
   white-space: nowrap;
   border: 0;
 }
+.streaming-badge-name {
+  display: none;
+}
 .netflix-badge,
 .filmix-badge,
-.uaflix-badge {
+.uaflix-badge,
+.megogo-badge {
   flex-shrink: 0;
   width: 44px;
   height: 44px;
@@ -1026,16 +1030,16 @@ main {
 .filmix-badge:hover,
 .filmix-badge:focus-visible,
 .uaflix-badge:hover,
-.uaflix-badge:focus-visible {
+.uaflix-badge:focus-visible,
+.megogo-badge:hover,
+.megogo-badge:focus-visible {
   background: rgba(0, 0, 0, 0.85);
 }
-.filmix-badge {
-  color: #ff9a38;
-  text-decoration: none;
-}
-.uaflix-badge {
-  color: #69b9ff;
-  text-decoration: none;
+.streaming-badges img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
 }
 .streaming-attribution {
   color: var(--muted);
@@ -1968,6 +1972,11 @@ main {
   text-align: left;
 }
 
+.tv-title-actions {
+  display: flex;
+  gap: 20px;
+}
+
 .tv-dialog-content > .tv-eyebrow {
   margin-bottom: 22px;
 }
@@ -2075,9 +2084,10 @@ main {
 }
 
 .tv-detail-actions {
-  margin: 22px 0;
+  margin: 22px 0 34px;
   display: flex;
   align-items: stretch;
+  flex-wrap: wrap;
   gap: 20px;
 }
 
@@ -2147,20 +2157,35 @@ main {
 
 .tv-details-page .streaming-badges {
   position: static;
-  max-width: none;
-  margin: 0;
-  flex: 0 0 auto;
-  flex-wrap: nowrap;
-  gap: 20px;
+  max-width: 100%;
+  margin: 0 0 0 auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 34px 20px;
   justify-content: flex-end;
 }
 
 .tv-details-page .streaming-badges > * {
+  position: relative;
   width: 48px;
   height: 48px;
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 12px;
   background: #222834;
+}
+
+.tv-details-page .streaming-badges a:focus .streaming-badge-name {
+  position: absolute;
+  top: calc(100% + 14px);
+  left: 50%;
+  display: block;
+  transform: translateX(-50%);
+  color: #f5f6fa;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .tv-details-page .streaming-badges a:focus-visible {
@@ -2205,11 +2230,7 @@ main {
   flex: 0 0 48px;
 }
 
-.tv-watched-action {
-  margin-left: auto;
-}
-
-.tv-detail-actions button svg {
+.tv-icon-action svg {
   flex: 0 0 auto;
   width: 20px;
   height: 20px;

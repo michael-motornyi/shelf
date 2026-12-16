@@ -31,6 +31,7 @@ type PreviewState =
 const availabilityProviders = [
   { id: "filmix", name: "Filmix" },
   { id: "uaflix", name: "UAFlix" },
+  { id: "megogo", name: "MEGOGO" },
 ] as const;
 type AvailabilityProvider = (typeof availabilityProviders)[number]["id"];
 const streamingSources = [
@@ -51,7 +52,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
   const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
   const [providerAvailability, setProviderAvailability] = useState<
     Record<AvailabilityProvider, Record<string, StreamingAvailability>>
-  >({ filmix: {}, uaflix: {} });
+  >({ filmix: {}, uaflix: {}, megogo: {} });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "watched" | "unwatched">(
     "unwatched",
@@ -119,6 +120,9 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
       ),
       uaflix: Object.fromEntries(
         Object.entries(current.uaflix).filter(([id]) => currentIds.has(id)),
+      ),
+      megogo: Object.fromEntries(
+        Object.entries(current.megogo).filter(([id]) => currentIds.has(id)),
       ),
     }));
     for (const id of ids) {
@@ -632,6 +636,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
                         preview={preview}
                         filmix={providerAvailability.filmix[movie.id]}
                         uaflix={providerAvailability.uaflix[movie.id]}
+                        megogo={providerAvailability.megogo[movie.id]}
                       />
                       <div className="card-body">
                         <div className="card-title-row">
@@ -717,6 +722,7 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
           movie={selected}
           filmix={providerAvailability.filmix[selected.id]}
           uaflix={providerAvailability.uaflix[selected.id]}
+          megogo={providerAvailability.megogo[selected.id]}
           onClose={() => setSelected(null)}
           onDelete={() => deleteMovie(selected.id)}
         />
@@ -817,11 +823,13 @@ function MoviePoster({
   preview,
   filmix,
   uaflix,
+  megogo,
 }: {
   movie: Movie;
   preview?: PreviewState;
   filmix?: StreamingAvailability;
   uaflix?: StreamingAvailability;
+  megogo?: StreamingAvailability;
 }) {
   const [failed, setFailed] = useState(false);
   const details = preview?.status === "ready" ? preview.details : null;
@@ -860,6 +868,7 @@ function MoviePoster({
         }
         filmixUrl={filmix?.status === "available" ? filmix.url : null}
         uaflixUrl={uaflix?.status === "available" ? uaflix.url : null}
+        megogoUrl={megogo?.status === "available" ? megogo.url : null}
       />
     </div>
   );
@@ -869,12 +878,14 @@ function DetailModal({
   movie,
   filmix,
   uaflix,
+  megogo,
   onClose,
   onDelete,
 }: {
   movie: Movie;
   filmix?: StreamingAvailability;
   uaflix?: StreamingAvailability;
+  megogo?: StreamingAvailability;
   onClose: () => void;
   onDelete: () => Promise<void>;
 }) {
@@ -920,8 +931,14 @@ function DetailModal({
           netflixWatchUrl={netflixWatchUrl}
           filmixUrl={filmix?.status === "available" ? filmix.url : null}
           uaflixUrl={uaflix?.status === "available" ? uaflix.url : null}
+          megogoUrl={megogo?.status === "available" ? megogo.url : null}
         />
         <div className="modal-content">
+          {megogo?.status === "unavailable" && (
+            <p className="filter-message" role="alert">
+              {megogo.message}
+            </p>
+          )}
           {uaflix?.status === "unavailable" && (
             <p className="filter-message" role="alert">
               {uaflix.message}
