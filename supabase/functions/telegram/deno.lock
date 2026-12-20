@@ -1,0 +1,24 @@
+{
+  "version": "4",
+  "specifiers": {
+    "npm:openai@7.74.0": "7.74.0_zod@4.6.7",
+    "npm:zod@4.6.7": "4.6.7"
+  },
+  "npm": {
+    "openai@7.74.0_zod@4.6.7": {
+      "integrity": "sha512-oXCaHYpjeG8YjWS6IwO885iX3895x+b7Dfbo2McTyuhMVjPJVvhy8ptjk3jlVYjRE8Pw6Z19UoDhtLfimzrQww==",
+      "dependencies": [
+        "zod"
+      ]
+    },
+    "zod@4.6.7": {
+      "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="
+    }
+  },
+  "workspace": {
+    "dependencies": [
+      "npm:openai@7.74.0",
+      "npm:zod@4.6.7"
+    ]
+  }
+}

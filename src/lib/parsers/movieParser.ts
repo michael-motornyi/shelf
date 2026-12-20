@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { askVision } from "@/lib/vision";
+import { askVision } from "../vision.ts";
 
 export const MovieExtractionSchema = z.object({
   title: z.string().min(1),

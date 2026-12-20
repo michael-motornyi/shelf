@@ -61,6 +61,78 @@ test("uses TV search and matches original titles without a year", async () => {
   assert.equal(poster, "https://image.tmdb.org/t/p/w500/tv.jpg");
 });
 
+test("matches Ukrainian and Russian screenshot titles using TMDB translations", async () => {
+  for (const { title, mediaType, language } of [
+    { title: "Дюна", mediaType: "MOVIE", language: "uk-UA" },
+    { title: "Игра престолов", mediaType: "TV_SHOW", language: "ru-RU" },
+  ]) {
+    const calls = [];
+    const identity = { title, mediaType, releaseYear: 2021 };
+    const request = async (url) => {
+      if (String(url).includes("append_to_response")) {
+        return Response.json(detailsResponse);
+      }
+      calls.push(url.searchParams.get("language"));
+      assert.equal(url.searchParams.get("query"), title);
+      assert.equal(
+        url.pathname,
+        `/3/search/${mediaType === "MOVIE" ? "movie" : "tv"}`,
+      );
+      return Response.json({
+        results: [
+          {
+            id: 123,
+            title:
+              url.searchParams.get("language") === language ? title : "Dune",
+            name:
+              url.searchParams.get("language") === language ? title : "Dune",
+            release_date: "2021-09-15",
+            first_air_date: "2021-09-15",
+            poster_path: url.searchParams.has("language") ? null : "/cover.jpg",
+          },
+        ],
+      });
+    };
+    const details = await findTmdbDetails(identity, "test-token", request);
+    assert.equal(
+      details.posterUrl,
+      "https://image.tmdb.org/t/p/w500/cover.jpg",
+    );
+    assert.equal(details.synopsis, "A story from the provider.");
+    assert.deepEqual(calls, [null, "uk-UA", "ru-RU"]);
+  }
+});
+
+test("deduplicates translated matches but refuses different ambiguous titles", async () => {
+  const identity = { title: "Дюна", releaseYear: null, mediaType: "MOVIE" };
+  const result = (id) => ({
+    id,
+    title: "Дюна",
+    release_date: "2021-09-15",
+    poster_path: "/cover.jpg",
+  });
+  assert.equal(
+    await findTmdbPoster(identity, "test-token", mockSearch([result(123)])),
+    "https://image.tmdb.org/t/p/w500/cover.jpg",
+  );
+  assert.equal(
+    await findTmdbPoster(
+      identity,
+      "test-token",
+      mockSearch([result(123), result(456)]),
+    ),
+    null,
+  );
+  await assert.rejects(
+    findTmdbPoster(identity, "test-token", async (url) =>
+      url.searchParams.get("language") === "ru-RU"
+        ? new Response(null, { status: 503 })
+        : Response.json({ results: [result(123)] }),
+    ),
+    /HTTP 503/,
+  );
+});
+
 test("does not guess between ambiguous titles or use unrelated posters", async () => {
   const matches = [
     { title: "Dune", release_date: "1984-12-14", poster_path: "/old.jpg" },

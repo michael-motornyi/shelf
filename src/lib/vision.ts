@@ -1,3 +1,4 @@
+import process from "node:process";
 import OpenAI from "openai";
 import { zodResponseFormat } from "openai/helpers/zod";
 import type { z } from "zod";

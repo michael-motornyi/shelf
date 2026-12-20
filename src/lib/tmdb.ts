@@ -133,20 +133,29 @@ async function findTmdbTitle(
     );
   }
 
-  const response = await request(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(10000),
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    throw new Error(`TMDB search failed (HTTP ${response.status}).`);
-  }
-
-  const data = SearchResultsSchema.parse(await response.json());
   const normalizedTitle = normalizeTitle(movie.title);
   if (!normalizedTitle) return null;
 
-  const matches = data.results.filter((result) => {
+  const languages = /\p{Script=Cyrillic}/u.test(movie.title)
+    ? [null, "uk-UA", "ru-RU"]
+    : [null];
+  const searches = await Promise.all(
+    languages.map(async (language) => {
+      const searchUrl = new URL(url);
+      if (language) searchUrl.searchParams.set("language", language);
+      const response = await request(searchUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10000),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        throw new Error(`TMDB search failed (HTTP ${response.status}).`);
+      }
+      return SearchResultsSchema.parse(await response.json()).results;
+    }),
+  );
+  const results = searches.flat();
+  const matches = results.filter((result) => {
     const titles = isMovie
       ? [result.title, result.original_title]
       : [result.name, result.original_name];
@@ -160,13 +169,18 @@ async function findTmdbTitle(
     );
   });
 
-  let match = matches.length === 1 ? matches[0] : undefined;
+  const uniqueMatches = matches.filter(
+    (result, index) =>
+      !result.id ||
+      matches.findIndex((other) => other.id === result.id) === index,
+  );
+  let match = uniqueMatches.length === 1 ? uniqueMatches[0] : undefined;
   if (
-    matches.length > 1 &&
+    uniqueMatches.length > 1 &&
     movie.releaseYear !== null &&
-    matches.every((result) => result.popularity !== undefined)
+    uniqueMatches.every((result) => result.popularity !== undefined)
   ) {
-    const ranked = [...matches].sort(
+    const ranked = [...uniqueMatches].sort(
       (a, b) => (b.popularity ?? 0) - (a.popularity ?? 0),
     );
     const [first, second] = ranked;
@@ -178,6 +192,12 @@ async function findTmdbTitle(
     ) {
       match = first;
     }
+  }
+  if (match?.id && !match.poster_path) {
+    const poster = results.find(
+      (result) => result.id === match?.id && result.poster_path,
+    )?.poster_path;
+    if (poster) match = { ...match, poster_path: poster };
   }
   return match ?? null;
 }

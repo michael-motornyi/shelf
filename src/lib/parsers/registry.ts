@@ -1,5 +1,5 @@
-import { classifier } from "./classifier";
-import { type MovieExtraction, movieParser } from "./movieParser";
+import { classifier } from "./classifier.ts";
+import { type MovieExtraction, movieParser } from "./movieParser.ts";
 
 export type ParsedResult =
   | { category: "MOVIE"; item: MovieExtraction }

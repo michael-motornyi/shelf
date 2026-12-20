@@ -230,16 +230,13 @@ the OAuth redirect with synthetic sessions, then
 access with auth disabled. The integration suite starts and stops its own local
 server and does not sign in to a real Google account.
 
-Screenshot image files are stored on the app server's local filesystem in
-`uploads/` by default, not in Supabase Storage. Set `SCREENSHOT_STORAGE_DIR` to
+Browser-uploaded screenshot files are stored on the app server's local filesystem in
+`uploads/` by default. Set `SCREENSHOT_STORAGE_DIR` to
 the path of a persistent private volume when deploying; local files on ephemeral
-serverless filesystems will not survive restarts. The app authorizes reads and
-serves image files directly without caching them. Supabase is still used for
-the PostgreSQL database and Android TV client; screenshot metadata stays in
-PostgreSQL, but image bytes do not. Existing screenshot files in an older
-Supabase Storage bucket are not copied or deleted automatically. Copy any images
-you want to keep into the local screenshot directory, then remove the old bucket
-objects separately.
+serverless filesystems will not survive restarts. Telegram screenshots use a
+separate private Supabase Storage bucket. The app authorizes reads and serves
+both types without caching them. Existing local screenshots stay in place;
+objects in an older bucket are not migrated or deleted automatically.
 
 ### Screenshot uploads
 
@@ -259,8 +256,10 @@ or failed. Previously failed or unrecognized uploads must be selected again.
 ### Telegram group screenshots
 
 The optional Telegram integration adds photos and supported image documents sent
-to one group to the same shelf. It uses the screenshot vision model configured
-above. Anyone who can post in the allowed group can add items.
+to one group to the same shelf. A Supabase Edge Function handles updates, so
+the app and a local tunnel do not need to be running. It uses the screenshot
+vision model configured above. Anyone who can post in the allowed group can
+add items.
 
 1. Create a bot with [@BotFather](https://t.me/BotFather), copy its token into
    `TELEGRAM_BOT_TOKEN` in `.env`, and disable its group privacy mode using
@@ -278,20 +277,31 @@ above. Anyone who can post in the allowed group can add items.
    cannot be used while a webhook is active. If privacy mode was changed after
    the bot joined, remove and re-add the bot if it does not receive messages.
 3. Generate a webhook secret with `openssl rand -hex 32`, put it in
-   `TELEGRAM_WEBHOOK_SECRET` in `.env`, and keep both secrets out of Git.
-   Run `npx prisma migrate deploy` and `npx prisma generate`, then restart
-   the app.
-4. Make the app reachable through a public **HTTPS** URL. Register the webhook,
-   substituting your public URL:
+   `TELEGRAM_WEBHOOK_SECRET` in `.env`, and keep all secrets out of Git.
+   Apply the PostgreSQL migrations with `npx prisma migrate deploy`.
+4. Create a **private** Supabase Storage bucket named
+   `shelf-telegram-screenshots`, with a 20 MiB file limit and JPEG, PNG,
+   WebP and GIF allowed MIME types. Set server-only `SUPABASE_URL` and
+   `SUPABASE_SECRET_KEY` in the app environment so it can serve and delete
+   these images. Browser uploads and older local images remain local.
+5. In Supabase Edge Function secrets, set `TELEGRAM_BOT_TOKEN`,
+   `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_ID`, `VISION_API_KEY`, and
+   optionally `VISION_API_BASE_URL` and `VISION_MODEL`, matching the app's
+   configuration. The vision endpoint must be reachable from Supabase.
+   Link the Supabase CLI to the correct project, then deploy:
 
    ```bash
-   SHELF_WEBHOOK_URL="https://your-domain.example/api/telegram" node --env-file=.env -e 'fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/setWebhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: process.env.SHELF_WEBHOOK_URL, secret_token: process.env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message"] }) }).then(r => r.json()).then(d => { if (!d.ok) throw new Error(d.description); console.log("Webhook registered"); }).catch(e => { console.error(e.message); process.exitCode = 1; })'
+   supabase functions deploy telegram --no-verify-jwt
    ```
 
-   For local development, an HTTPS tunnel can expose the running app. Keep the
-   tunnel and app running. **Before exposing the app**, enable its Google
-   sign-in as described above, or configure the tunnel/reverse proxy to expose
-   only `/api/telegram`; with auth disabled the rest of the shelf is public.
+   JWT verification must be disabled because Telegram sends the webhook
+   secret instead of a Supabase JWT; the function verifies that secret itself.
+6. Register the function URL as the Telegram webhook, substituting your
+   Supabase project URL:
+
+   ```bash
+   SHELF_WEBHOOK_URL="https://your-project.supabase.co/functions/v1/telegram" node --env-file=.env -e 'fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/setWebhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: process.env.SHELF_WEBHOOK_URL, secret_token: process.env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message"] }) }).then(r => r.json()).then(d => { if (!d.ok) throw new Error(d.description); console.log("Webhook registered"); }).catch(e => { console.error(e.message); process.exitCode = 1; })'
+   ```
 
 The bot replies with the outcome. JPEG, PNG, WebP and GIF documents and normal
 Telegram photos up to 20 MB are supported. Telegram compresses normal photos;
@@ -300,9 +310,11 @@ from before it joined the group. Updates are deduplicated even if Telegram retri
 best-effort reply can be lost if Telegram is unavailable. On recognition
 failure, resend the screenshot. Processing runs during the webhook request, so
 a slow model can result in repeated processing attempts; only one result
-is saved for each Telegram update. After `npm run build`, run
-`node --test tests/telegram.integration.mjs` to test the integration with mocked
-Telegram and vision services and a temporary database.
+is saved for each Telegram update. Supabase plan limits and project availability
+apply. Run `node --experimental-strip-types --test tests/telegram-edge.test.mjs`
+to test the Edge Function with mocked services. The older Next.js webhook and
+its integration test remain available, but Telegram sends updates only to the
+registered endpoint.
 
 ### Add by name
 
@@ -323,7 +335,9 @@ Movie and TV covers come from TMDB. Obtain an API Read Access Token in your
 [TMDB API settings](https://www.themoviedb.org/settings/api), add
 `TMDB_READ_ACCESS_TOKEN="your-token"` to `.env`, and restart the server.
 Movie Shelf sends each saved title, media type, and available release year to TMDB
-when loading the vault. When several titles match in the same year, Movie Shelf uses
+when loading the vault. Cyrillic titles are also checked against TMDB's Ukrainian
+and Russian translations; matches depend on the translations available there.
+When several titles match in the same year, Movie Shelf uses
 the cover of a clearly more popular match; otherwise it shows a placeholder.
 Movie details show a carousel of TMDB backdrops and posters instead of the
 uploaded screenshot. Click a carousel image to open its original-resolution
@@ -432,6 +446,6 @@ Prisma generates the client in `postinstall`. Run the migration above separately
 against the intended database before using the deployment; the build does not
 apply migrations. Set `AUTH_ENABLED=true`, configure Google sign-in and
 `AUTH_URL` for the public domain before exposing the app. Register the Telegram
-webhook against that domain if using the bot.
+webhook against the Supabase Edge Function as described above.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.

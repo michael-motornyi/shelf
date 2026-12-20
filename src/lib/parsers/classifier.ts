@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { askVision } from "@/lib/vision";
+import { askVision } from "../vision.ts";
 
 const ClassificationSchema = z.object({
   category: z.enum(["MOVIE", "OTHER"]),
