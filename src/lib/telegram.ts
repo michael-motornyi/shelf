@@ -24,6 +24,42 @@ const updateSchema = z.object({
     .optional(),
 });
 
+const choiceUpdateSchema = z.object({
+  update_id: z.number().int().nonnegative().safe(),
+  callback_query: z.object({
+    id: z.string().min(1),
+    data: z.string(),
+    message: z.object({
+      message_id: z.number().int().positive().safe(),
+      chat: z.object({ id: z.number().int().safe(), type: z.string() }),
+    }),
+  }),
+});
+
+export function telegramChoiceUpdate(value: unknown, allowedChatId: string) {
+  const parsed = choiceUpdateSchema.safeParse(value);
+  if (!parsed.success) return null;
+  const callback = parsed.data.callback_query;
+  const { chat } = callback.message;
+  const match = /^choice:([a-f0-9-]{36}):([1-9]\d*)$/i.exec(callback.data);
+  if (
+    !match ||
+    !["group", "supergroup"].includes(chat.type) ||
+    String(chat.id) !== allowedChatId
+  )
+    return null;
+  const tmdbId = Number(match[2]);
+  if (!Number.isSafeInteger(tmdbId)) return null;
+  return {
+    updateId: String(parsed.data.update_id),
+    callbackId: callback.id,
+    messageId: callback.message.message_id,
+    chatId: chat.id,
+    choiceId: match[1],
+    tmdbId,
+  };
+}
+
 export function validTelegramSecret(actual: string | null, expected: string) {
   if (!actual || !expected) return false;
   const left = Buffer.from(actual);
@@ -147,6 +183,7 @@ export async function sendTelegramReply(
   chatId: number,
   messageId: number,
   text: string,
+  buttons?: { text: string; callbackData: string; detailsUrl: string }[],
 ) {
   const response = await telegramRequest(
     `https://api.telegram.org/bot${token}/sendMessage`,
@@ -157,6 +194,16 @@ export async function sendTelegramReply(
         chat_id: chatId,
         text,
         reply_parameters: { message_id: messageId },
+        ...(buttons?.length
+          ? {
+              reply_markup: {
+                inline_keyboard: buttons.map((button) => [
+                  { text: button.text, callback_data: button.callbackData },
+                  { text: "Details", url: button.detailsUrl },
+                ]),
+              },
+            }
+          : {}),
       }),
     },
   );
@@ -165,4 +212,28 @@ export async function sendTelegramReply(
     .object({ ok: z.literal(true) })
     .safeParse(await response.json());
   if (!result.success) throw new Error("Telegram reply failed.");
+}
+
+export async function answerTelegramChoice(
+  token: string,
+  callbackId: string,
+  text: string,
+) {
+  const response = await telegramRequest(
+    `https://api.telegram.org/bot${token}/answerCallbackQuery`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        callback_query_id: callbackId,
+        text: text.slice(0, 200),
+      }),
+    },
+  );
+  if (!response.ok) throw new Error("Telegram choice acknowledgement failed.");
+  const result = z
+    .object({ ok: z.literal(true) })
+    .safeParse(await response.json());
+  if (!result.success)
+    throw new Error("Telegram choice acknowledgement failed.");
 }

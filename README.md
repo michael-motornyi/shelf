@@ -251,7 +251,15 @@ VISION_MODEL="gpt-4o-mini"
 Restart the development server after changing `.env.local`. Upload JPEG, PNG,
 WebP, or GIF images up to 20 MiB each. The upload area
 shows whether each image was added, was not recognized as a movie or TV show,
-or failed. Previously failed or unrecognized uploads must be selected again.
+or failed. Screenshots containing multiple distinct movies or series add each
+title separately. TMDB verifies an English title and identity before saving;
+unmatched titles are reported and not added. When names match several titles,
+choose the correct one in the app or via Telegram buttons. Release years are
+shown to help you choose but are not used to filter matches. The app skips titles
+already on the shelf, including known translations. Existing records are not
+renamed or removed. Deleting one title preserves the shared screenshot until
+its last title is removed. Previously failed or unrecognized uploads must be
+selected again.
 
 ### Telegram group screenshots
 
@@ -264,7 +272,7 @@ add items.
 1. Create a bot with [@BotFather](https://t.me/BotFather), copy its token into
    `TELEGRAM_BOT_TOKEN` in `.env`, and disable its group privacy mode using
    `/setprivacy`. Add the bot to your group. It can now receive other group
-   messages too; the shelf only processes image messages. Make sure group
+   messages too; the shelf only processes image messages and choice buttons. Make sure group
    members agree to this and to the configured vision provider receiving images.
 2. Before configuring a webhook, send a photo in the group and run the
    following from the project directory to print chat IDs from pending updates:
@@ -285,7 +293,8 @@ add items.
    `SUPABASE_SECRET_KEY` in the app environment so it can serve and delete
    these images. Browser uploads and older local images remain local.
 5. In Supabase Edge Function secrets, set `TELEGRAM_BOT_TOKEN`,
-   `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_ID`, `VISION_API_KEY`, and
+   `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_CHAT_ID`, `VISION_API_KEY`,
+   `TMDB_READ_ACCESS_TOKEN`, and
    optionally `VISION_API_BASE_URL` and `VISION_MODEL`, matching the app's
    configuration. The vision endpoint must be reachable from Supabase.
    Link the Supabase CLI to the correct project, then deploy:
@@ -296,16 +305,20 @@ add items.
 
    JWT verification must be disabled because Telegram sends the webhook
    secret instead of a Supabase JWT; the function verifies that secret itself.
+   When updating an existing deployment, apply migrations before redeploying
+   the function.
 6. Register the function URL as the Telegram webhook, substituting your
    Supabase project URL:
 
    ```bash
-   SHELF_WEBHOOK_URL="https://your-project.supabase.co/functions/v1/telegram" node --env-file=.env -e 'fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/setWebhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: process.env.SHELF_WEBHOOK_URL, secret_token: process.env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message"] }) }).then(r => r.json()).then(d => { if (!d.ok) throw new Error(d.description); console.log("Webhook registered"); }).catch(e => { console.error(e.message); process.exitCode = 1; })'
+   SHELF_WEBHOOK_URL="https://your-project.supabase.co/functions/v1/telegram" node --env-file=.env -e 'fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/setWebhook`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: process.env.SHELF_WEBHOOK_URL, secret_token: process.env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ["message", "callback_query"] }) }).then(r => r.json()).then(d => { if (!d.ok) throw new Error(d.description); console.log("Webhook registered"); }).catch(e => { console.error(e.message); process.exitCode = 1; })'
    ```
 
+Re-register existing webhooks with `callback_query` enabled when upgrading.
 The bot replies with the outcome. JPEG, PNG, WebP and GIF documents and normal
-Telegram photos up to 20 MB are supported. Telegram compresses normal photos;
-send as a file if text is difficult to recognize. The bot cannot fetch messages
+Telegram photos up to 20 MB are supported. Screenshots with multiple titles add
+each recognized title to the shelf. Telegram compresses normal photos; send as
+a file if text is difficult to recognize. The bot cannot fetch messages
 from before it joined the group. Updates are deduplicated even if Telegram retries them, but the
 best-effort reply can be lost if Telegram is unavailable. On recognition
 failure, resend the screenshot. Processing runs during the webhook request, so
@@ -323,8 +336,8 @@ small screens). Type at least two characters in the name input to search TMDB
 automatically after a short pause, then choose the matching movie or series from
 the inline results using its title, year, and poster. There is no separate search
 dialog or Search button. A TMDB token is
-required, as for covers. The server verifies the selected identity directly with
-TMDB and saves its ID, title, year, and type, without creating a screenshot or
+required, as for covers. The server verifies the selected identity and English
+title directly with TMDB and saves its ID, title, year, and type, without creating a screenshot or
 storing descriptive metadata. Re-adding the same selected TMDB title returns an
 explicit duplicate notice. Details and galleries use the chosen ID so similarly
 named titles cannot be substituted.
@@ -334,11 +347,12 @@ named titles cannot be substituted.
 Movie and TV covers come from TMDB. Obtain an API Read Access Token in your
 [TMDB API settings](https://www.themoviedb.org/settings/api), add
 `TMDB_READ_ACCESS_TOKEN="your-token"` to `.env`, and restart the server.
-Movie Shelf sends each saved title, media type, and available release year to TMDB
+Movie Shelf searches TMDB using each saved title and media type
 when loading the vault. Cyrillic titles are also checked against TMDB's Ukrainian
-and Russian translations; matches depend on the translations available there.
-When several titles match in the same year, Movie Shelf uses
-the cover of a clearly more popular match; otherwise it shows a placeholder.
+and Russian translations and alternative titles; matches depend on the titles
+available there.
+When several titles have the same name and no TMDB ID is saved, Movie Shelf
+shows a placeholder rather than choosing a cover.
 Movie details show a carousel of TMDB backdrops and posters instead of the
 uploaded screenshot. Click a carousel image to open its original-resolution
 version in a full-size modal; close it with the Close button or Escape.

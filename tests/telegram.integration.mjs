@@ -48,6 +48,7 @@ before(async () => {
     VISION_API_BASE_URL: "http://vision.test/v1",
     VISION_API_KEY: "test",
     VISION_MODEL: "test",
+    TMDB_READ_ACCESS_TOKEN: "test-token",
   };
   prisma = database.prisma;
   const port = await new Promise((resolve, reject) => {
@@ -183,7 +184,7 @@ test("rejects oversized Telegram images and retains browser upload behavior", as
   const response = await fetch(`${origin}/api/upload`, {
     method: "POST",
     headers: { ...headers, "Content-Type": "image/png" },
-    body: image,
+    body: Buffer.concat([image, Buffer.from("browser")]),
   });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
@@ -259,9 +260,10 @@ test("deleting a movie removes its private screenshot", async () => {
     include: { screenshot: true },
   });
   const filename = movie.screenshot.imageUrl.slice("/uploads/".length);
-  assert.deepEqual(
-    await readFile(path.join(screenshotDirectory, filename)),
-    image,
+  const savedImage = await readFile(path.join(screenshotDirectory, filename));
+  assert.ok(
+    savedImage.equals(image) ||
+      savedImage.equals(Buffer.concat([image, Buffer.from("browser")])),
   );
   const response = await fetch(`${origin}/api/movies/${movie.id}`, {
     method: "DELETE",
@@ -282,4 +284,85 @@ test("deleting a movie removes its private screenshot", async () => {
     await prisma.screenshot.findUnique({ where: { id: movie.screenshotId } }),
     null,
   );
+});
+
+test("browser and Telegram screenshots save multiple titles and keep shared images until the last deletion", async () => {
+  const headers = {
+    Origin: origin,
+    Cookie: `authjs.session-token=${await encode({
+      secret: authSecret,
+      salt: "authjs.session-token",
+      token: { sub: "integration-test", email: "owner@example.com" },
+    })}`,
+  };
+  const upload = await fetch(`${origin}/api/upload`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "image/png" },
+    body: Buffer.concat([image, Buffer.from("multi")]),
+  });
+  assert.equal(upload.status, 200);
+  const { screenshotId } = await upload.json();
+  const complete = await fetch(`${origin}/api/upload/complete`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ screenshotId }),
+  });
+  const result = await complete.json();
+  assert.deepEqual(result.titles, [
+    "The Innocent",
+    "God's Crooked Lines",
+    "Another Film",
+  ]);
+  assert.equal(
+    (await post(update(20, { photo: [{ file_id: "multi" }] }))).status,
+    200,
+  );
+  const replies = (
+    await readFile(path.join(directory, "replies.jsonl"), "utf8")
+  )
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  assert.match(
+    replies.at(-1).text,
+    /Already on the shelf: The Innocent.*God's Crooked Lines.*Another Film/,
+  );
+  assert.equal(
+    await prisma.movieItem.count({ where: { title: "The Innocent" } }),
+    1,
+  );
+
+  const removeScreenshotMovies = async (id) => {
+    const screenshot = await prisma.screenshot.findUniqueOrThrow({
+      where: { id },
+    });
+    const filename = screenshot.imageUrl.slice("/uploads/".length);
+    const movies = await prisma.movieItem.findMany({
+      where: { screenshotId: id },
+    });
+    assert.equal(movies.length, 3);
+    const remove = (movie) =>
+      fetch(`${origin}/api/movies/${movie.id}`, { method: "DELETE", headers });
+    assert.equal((await remove(movies[0])).status, 200);
+    assert.ok(await readFile(path.join(screenshotDirectory, filename)));
+    assert.equal(
+      await prisma.movieItem.count({ where: { screenshotId: id } }),
+      2,
+    );
+    const responses = await Promise.all(movies.slice(1).map(remove));
+    assert.ok(responses.every((response) => response.status === 200));
+    assert.equal(await prisma.screenshot.findUnique({ where: { id } }), null);
+    await assert.rejects(readFile(path.join(screenshotDirectory, filename)), {
+      code: "ENOENT",
+    });
+  };
+  await removeScreenshotMovies(screenshotId);
+  assert.equal(
+    (await post(update(21, { photo: [{ file_id: "multi" }] }))).status,
+    200,
+  );
+  const telegramMovie = await prisma.movieItem.findFirstOrThrow({
+    where: { title: "The Innocent" },
+  });
+  await removeScreenshotMovies(telegramMovie.screenshotId);
 });

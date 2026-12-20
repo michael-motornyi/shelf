@@ -30,6 +30,15 @@ model Screenshot {
   status     ScreenshotStatus @default(PENDING)
   createdAt  DateTime         @default(now())
   movieItems MovieItem[]
+  movieChoices MovieChoice[]
+}
+
+model MovieChoice {
+  id           String     @id
+  screenshotId String
+  screenshot   Screenshot @relation(fields: [screenshotId], references: [id], onDelete: Cascade)
+  title        String
+  candidates   Json
 }
 
 model MovieItem {

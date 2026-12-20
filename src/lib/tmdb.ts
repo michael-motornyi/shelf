@@ -17,11 +17,31 @@ const TitleResultSchema = z.object({
   original_name: z.string().optional(),
   release_date: z.string().optional(),
   first_air_date: z.string().optional(),
-  popularity: z.number().nonnegative().optional(),
+  original_language: z.string().optional(),
 });
 
 const SearchResultsSchema = z.object({
   results: z.array(TitleResultSchema),
+});
+
+const AlternativeTitlesSchema = z.object({
+  id: z.number().int().positive(),
+  titles: z.array(z.object({ title: z.string() })).optional(),
+  results: z.array(z.object({ title: z.string() })).optional(),
+});
+
+const TranslationsSchema = z.object({
+  id: z.number().int().positive(),
+  translations: z.array(
+    z.object({
+      iso_639_1: z.string(),
+      iso_3166_1: z.string(),
+      data: z.object({
+        title: z.string().nullable().optional(),
+        name: z.string().nullable().optional(),
+      }),
+    }),
+  ),
 });
 
 export type TmdbSearchResult = {
@@ -112,13 +132,15 @@ export async function searchTmdbTitles(
     );
 }
 
-async function findTmdbTitle(
+async function findTmdbTitleMatches(
   movie: MovieIdentity,
   accessToken: string,
   request: typeof fetch = fetch,
 ) {
   if (movie.tmdbId) {
-    return loadTmdbTitle(movie.tmdbId, movie.mediaType, accessToken, request);
+    return [
+      await loadTmdbTitle(movie.tmdbId, movie.mediaType, accessToken, request),
+    ];
   }
   const isMovie = movie.mediaType === "MOVIE";
   const url = new URL(
@@ -126,19 +148,11 @@ async function findTmdbTitle(
   );
   url.searchParams.set("query", movie.title);
   url.searchParams.set("include_adult", "false");
-  if (movie.releaseYear !== null) {
-    url.searchParams.set(
-      isMovie ? "primary_release_year" : "first_air_date_year",
-      String(movie.releaseYear),
-    );
-  }
-
   const normalizedTitle = normalizeTitle(movie.title);
-  if (!normalizedTitle) return null;
+  if (!normalizedTitle) return [];
 
-  const languages = /\p{Script=Cyrillic}/u.test(movie.title)
-    ? [null, "uk-UA", "ru-RU"]
-    : [null];
+  const isCyrillic = /\p{Script=Cyrillic}/u.test(movie.title);
+  const languages = isCyrillic ? [null, "uk-UA", "ru-RU"] : [null];
   const searches = await Promise.all(
     languages.map(async (language) => {
       const searchUrl = new URL(url);
@@ -155,51 +169,167 @@ async function findTmdbTitle(
     }),
   );
   const results = searches.flat();
-  const matches = results.filter((result) => {
+  const candidates = results;
+  const matches = candidates.filter((result) => {
     const titles = isMovie
       ? [result.title, result.original_title]
       : [result.name, result.original_name];
-    const year = isMovie ? result.release_date : result.first_air_date;
-    return (
-      titles.some(
-        (title) => title && normalizeTitle(title) === normalizedTitle,
-      ) &&
-      (movie.releaseYear === null ||
-        year?.slice(0, 4) === String(movie.releaseYear))
+    return titles.some(
+      (title) => title && normalizeTitle(title) === normalizedTitle,
     );
   });
+
+  if (isCyrillic) {
+    const candidatesById = new Map<number, (typeof candidates)[number]>();
+    for (const candidate of candidates) {
+      if (!candidate.id)
+        throw new Error("TMDB returned a title without an ID.");
+      if (
+        !matches.some((match) => match.id === candidate.id) &&
+        !candidatesById.has(candidate.id)
+      ) {
+        candidatesById.set(candidate.id, candidate);
+      }
+    }
+    const alternativeMatches = await Promise.all(
+      [...candidatesById.values()].map(async (candidate) => {
+        const response = await request(
+          `https://api.themoviedb.org/3/${isMovie ? "movie" : "tv"}/${candidate.id}/alternative_titles`,
+          {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: AbortSignal.timeout(10000),
+            cache: "no-store",
+          },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `TMDB alternative titles failed (HTTP ${response.status}).`,
+          );
+        }
+        const data = AlternativeTitlesSchema.parse(await response.json());
+        if (data.id !== candidate.id) {
+          throw new Error("TMDB returned a different title.");
+        }
+        const titles = isMovie ? data.titles : data.results;
+        if (!titles)
+          throw new Error("TMDB returned incomplete alternative titles.");
+        return titles.some(
+          (title) => normalizeTitle(title.title) === normalizedTitle,
+        )
+          ? candidate
+          : null;
+      }),
+    );
+    matches.push(...alternativeMatches.filter((match) => match !== null));
+  }
 
   const uniqueMatches = matches.filter(
     (result, index) =>
       !result.id ||
       matches.findIndex((other) => other.id === result.id) === index,
   );
-  let match = uniqueMatches.length === 1 ? uniqueMatches[0] : undefined;
-  if (
-    uniqueMatches.length > 1 &&
-    movie.releaseYear !== null &&
-    uniqueMatches.every((result) => result.popularity !== undefined)
-  ) {
-    const ranked = [...uniqueMatches].sort(
-      (a, b) => (b.popularity ?? 0) - (a.popularity ?? 0),
-    );
-    const [first, second] = ranked;
-    if (
-      first.popularity !== undefined &&
-      second.popularity !== undefined &&
-      first.popularity >= 10 &&
-      first.popularity >= second.popularity * 10
-    ) {
-      match = first;
+  return uniqueMatches.map((match) => {
+    if (match.id && !match.poster_path) {
+      const poster = results.find(
+        (result) => result.id === match.id && result.poster_path,
+      )?.poster_path;
+      if (poster) return { ...match, poster_path: poster };
     }
-  }
-  if (match?.id && !match.poster_path) {
-    const poster = results.find(
-      (result) => result.id === match?.id && result.poster_path,
-    )?.poster_path;
-    if (poster) match = { ...match, poster_path: poster };
-  }
-  return match ?? null;
+    return match;
+  });
+}
+
+async function findTmdbTitle(
+  movie: MovieIdentity,
+  accessToken: string,
+  request: typeof fetch = fetch,
+) {
+  const matches = await findTmdbTitleMatches(movie, accessToken, request);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export async function findTmdbCandidates(
+  movie: MovieIdentity,
+  accessToken: string,
+  request: typeof fetch = fetch,
+) {
+  const matches = await findTmdbTitleMatches(movie, accessToken, request);
+  return matches.map((match) => searchResult(match, movie.mediaType));
+}
+
+export async function resolveTmdbEnglishTitle(
+  movie: MovieIdentity,
+  accessToken: string,
+  request: typeof fetch = fetch,
+) {
+  const match = await findTmdbTitle(movie, accessToken, request);
+  if (!match) return null;
+  if (!match.id) throw new Error("TMDB returned a title without an ID.");
+  const id = match.id;
+  const kind = movie.mediaType === "MOVIE" ? "movie" : "tv";
+  const getSupplement = async (endpoint: string) => {
+    const response = await request(
+      `https://api.themoviedb.org/3/${kind}/${id}/${endpoint}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10000),
+        cache: "no-store",
+      },
+    );
+    if (!response.ok)
+      throw new Error(`TMDB ${endpoint} failed (HTTP ${response.status}).`);
+    return response.json();
+  };
+  const [detail, translationsData, alternativesData] = await Promise.all([
+    loadTmdbTitle(id, movie.mediaType, accessToken, request),
+    getSupplement("translations"),
+    getSupplement("alternative_titles"),
+  ]);
+  const translations = TranslationsSchema.parse(translationsData);
+  const alternatives = AlternativeTitlesSchema.parse(alternativesData);
+  if (translations.id !== id || alternatives.id !== id)
+    throw new Error("TMDB returned a different title.");
+  const alternativeTitles =
+    movie.mediaType === "MOVIE" ? alternatives.titles : alternatives.results;
+  if (!alternativeTitles)
+    throw new Error("TMDB returned incomplete alternative titles.");
+  const localizedTitle = (entry: (typeof translations.translations)[number]) =>
+    movie.mediaType === "MOVIE" ? entry.data.title : entry.data.name;
+  const english = translations.translations
+    .filter(
+      (entry) => entry.iso_639_1 === "en" && localizedTitle(entry)?.trim(),
+    )
+    .sort(
+      (a, b) => Number(b.iso_3166_1 === "US") - Number(a.iso_3166_1 === "US"),
+    );
+  const title =
+    (english[0] && localizedTitle(english[0])?.trim()) ||
+    (detail.original_language === "en"
+      ? (movie.mediaType === "MOVIE"
+          ? detail.original_title
+          : detail.original_name
+        )?.trim()
+      : undefined);
+  if (!title) return null;
+  const date =
+    movie.mediaType === "MOVIE" ? detail.release_date : detail.first_air_date;
+  return {
+    tmdbId: id,
+    title,
+    releaseYear:
+      movie.releaseYear ??
+      (date && /^\d{4}-/.test(date) ? Number(date.slice(0, 4)) : null),
+    mediaType: movie.mediaType,
+    aliases: [
+      title,
+      movie.title,
+      ...translations.translations.flatMap((entry) => {
+        const name = localizedTitle(entry)?.trim();
+        return name ? [name] : [];
+      }),
+      ...alternativeTitles.map((entry) => entry.title),
+    ].filter((name) => name.trim().length > 0),
+  };
 }
 
 function tmdbImageUrl(imagePath: string, size: "w500" | "original" = "w500") {

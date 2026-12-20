@@ -2,8 +2,9 @@ import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiAccess } from "@/lib/access";
+import { matchesExistingMovie } from "@/lib/movie-import";
 import { prisma } from "@/lib/prisma";
-import { getTmdbTitle, type TmdbSearchResult } from "@/lib/tmdb";
+import { resolveTmdbEnglishTitle } from "@/lib/tmdb";
 
 export async function GET(request: Request) {
   const denied = await requireApiAccess(request);
@@ -55,11 +56,15 @@ export async function POST(request: Request) {
       { status: 503 },
     );
   }
-  let title: TmdbSearchResult;
+  let title: Awaited<ReturnType<typeof resolveTmdbEnglishTitle>>;
   try {
-    title = await getTmdbTitle(
-      parsed.data.tmdbId,
-      parsed.data.mediaType,
+    title = await resolveTmdbEnglishTitle(
+      {
+        tmdbId: parsed.data.tmdbId,
+        mediaType: parsed.data.mediaType,
+        title: "",
+        releaseYear: null,
+      },
       token,
     );
   } catch (error) {
@@ -71,7 +76,28 @@ export async function POST(request: Request) {
       { status: 502 },
     );
   }
+  if (!title) {
+    return Response.json(
+      { error: "Unable to verify an English title for this selection." },
+      { status: 422 },
+    );
+  }
   try {
+    const candidates = await prisma.movieItem.findMany({
+      where: {
+        mediaType: title.mediaType,
+        OR: [{ tmdbId: title.tmdbId }, { tmdbId: null }],
+      },
+      select: { tmdbId: true, title: true },
+    });
+    if (
+      candidates.some((candidate) => matchesExistingMovie(title, candidate))
+    ) {
+      return Response.json(
+        { error: "This title has already been added." },
+        { status: 409 },
+      );
+    }
     const movie = await prisma.movieItem.create({
       data: {
         tmdbId: title.tmdbId,

@@ -1,11 +1,19 @@
 import { Prisma } from "@prisma/client";
 import { MAX_IMAGE_BYTES } from "@/lib/image";
+import { saveMovieChoice } from "@/lib/movie-choice";
+import {
+  type MovieChoice,
+  movieChoiceButtons,
+  movieImportMessage,
+} from "@/lib/movie-import";
 import { prisma } from "@/lib/prisma";
 import { processScreenshot } from "@/lib/screenshot";
 import {
+  answerTelegramChoice,
   downloadTelegramImage,
   sendTelegramReply,
   TelegramFileTooLarge,
+  telegramChoiceUpdate,
   telegramImageUpdate,
   validTelegramSecret,
 } from "@/lib/telegram";
@@ -41,6 +49,43 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "Invalid JSON." }, { status: 400 });
   }
+  const choiceUpdate = telegramChoiceUpdate(body, chatId);
+  if (choiceUpdate) {
+    try {
+      const tmdbToken = process.env.TMDB_READ_ACCESS_TOKEN;
+      if (!tmdbToken) throw new Error("TMDB_READ_ACCESS_TOKEN is required.");
+      const result = await saveMovieChoice(
+        choiceUpdate.choiceId,
+        choiceUpdate.tmdbId,
+        tmdbToken,
+      );
+      const message =
+        result.status === "added"
+          ? `Added to the shelf: ${result.title}`
+          : result.status === "existing"
+            ? `Already on the shelf: ${result.title}`
+            : result.status === "unverified"
+              ? "Could not verify an English title."
+              : result.status === "invalid"
+                ? "Invalid movie choice."
+                : "This choice has already been handled.";
+      await answerTelegramChoice(token, choiceUpdate.callbackId, message);
+      if (result.status === "added" || result.status === "existing")
+        await sendTelegramReply(
+          token,
+          choiceUpdate.chatId,
+          choiceUpdate.messageId,
+          message,
+        );
+      return Response.json({ ok: true });
+    } catch (error) {
+      console.error("Telegram choice failed:", error);
+      return Response.json(
+        { error: "Telegram choice failed." },
+        { status: 500 },
+      );
+    }
+  }
   const update = telegramImageUpdate(body, chatId);
   if (!update) return Response.json({ ok: true });
 
@@ -52,6 +97,7 @@ export async function POST(request: Request) {
     }
 
     let reply: string;
+    let choices: MovieChoice[] = [];
     try {
       if (update.size && update.size > MAX_IMAGE_BYTES) {
         throw new TelegramFileTooLarge();
@@ -66,16 +112,29 @@ export async function POST(request: Request) {
       });
       const result = await processScreenshot(file, update.updateId);
       if (result.status === "duplicate") return Response.json({ ok: true });
-      if (result.status === "added") {
-        reply = `Added to the shelf: ${result.title}`;
+      if (
+        result.status === "added" ||
+        result.status === "existing" ||
+        result.status === "choose"
+      ) {
+        choices = result.choices;
+        reply = movieImportMessage(
+          result.titles,
+          result.existing,
+          result.rejected,
+        );
+        if (!reply && choices.length)
+          reply = "Choose the matching movie below.";
       } else if (result.status === "other") {
         reply = "I couldn't identify a movie or series in this image.";
-      } else {
+      } else if (result.status === "failed") {
         // Validation errors occur before processScreenshot records the update.
         if (!result.screenshotId) {
           await prisma.telegramUpdate.create({ data: { id: update.updateId } });
         }
         reply = `Could not add this image: ${result.error}`;
+      } else {
+        throw new Error("Unexpected screenshot result.");
       }
     } catch (error) {
       if (!(error instanceof TelegramFileTooLarge)) throw error;
@@ -84,6 +143,15 @@ export async function POST(request: Request) {
     }
     try {
       await sendTelegramReply(token, update.chatId, update.messageId, reply);
+      for (const choice of choices) {
+        await sendTelegramReply(
+          token,
+          update.chatId,
+          update.messageId,
+          `Choose the matching title for: ${choice.title}`,
+          movieChoiceButtons(choice),
+        );
+      }
     } catch (error) {
       console.error("Could not send Telegram reply:", error);
     }

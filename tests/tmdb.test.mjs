@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  findTmdbCandidates,
   findTmdbDetails,
   findTmdbImages,
   findTmdbPoster,
   getTmdbTitle,
+  resolveTmdbEnglishTitle,
   searchTmdbTitles,
 } from "../src/lib/tmdb.ts";
 
@@ -21,18 +23,15 @@ function mockSearch(results, check) {
   };
 }
 
-test("matches the title and year and requests movies with bearer authentication", async () => {
+test("matches the title regardless of year and requests movies with bearer authentication", async () => {
   const poster = await findTmdbPoster(
     movie,
     "test-token",
     mockSearch(
-      [
-        { title: "Dune", release_date: "1984-12-14", poster_path: "/old.jpg" },
-        { title: "Dune", release_date: "2021-09-15", poster_path: "/new.jpg" },
-      ],
+      [{ title: "Dune", release_date: "2025-09-15", poster_path: "/new.jpg" }],
       (url, options) => {
         assert.equal(url.pathname, "/3/search/movie");
-        assert.equal(url.searchParams.get("primary_release_year"), "2021");
+        assert.equal(url.searchParams.has("primary_release_year"), false);
         assert.equal(options.headers.Authorization, "Bearer test-token");
       },
     ),
@@ -103,6 +102,111 @@ test("matches Ukrainian and Russian screenshot titles using TMDB translations", 
   }
 });
 
+test("resolves a localized screenshot title to a verified English title and aliases", async () => {
+  const identity = {
+    title: "Від чужого імені",
+    releaseYear: 2024,
+    mediaType: "MOVIE",
+  };
+  const result = await resolveTmdbEnglishTitle(
+    identity,
+    "test-token",
+    async (input) => {
+      const url = new URL(input);
+      if (url.pathname.includes("/search/")) {
+        assert.equal(url.searchParams.has("primary_release_year"), false);
+        return Response.json({
+          results: [
+            {
+              id: 123,
+              title:
+                url.searchParams.get("language") === "uk-UA"
+                  ? identity.title
+                  : "Proxies",
+              original_title: "Proxies",
+              release_date: "2026-01-01",
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/translations")) {
+        return Response.json({
+          id: 123,
+          translations: [
+            { iso_639_1: "en", iso_3166_1: "US", data: { title: "Proxies" } },
+            {
+              iso_639_1: "uk",
+              iso_3166_1: "UA",
+              data: { title: identity.title },
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/alternative_titles")) {
+        return Response.json({ id: 123, titles: [{ title: "Another alias" }] });
+      }
+      return Response.json({
+        id: 123,
+        title: "Proxies",
+        original_title: "Proxies",
+        original_language: "en",
+      });
+    },
+  );
+  assert.equal(result.title, "Proxies");
+  assert.equal(result.tmdbId, 123);
+  assert.ok(result.aliases.includes(identity.title));
+  assert.ok(result.aliases.includes("Another alias"));
+});
+
+test("rejects titles without a verified English translation", async () => {
+  const identity = {
+    title: "Невідомий фільм",
+    releaseYear: null,
+    mediaType: "MOVIE",
+  };
+  assert.equal(
+    await resolveTmdbEnglishTitle(identity, "test-token", async (input) => {
+      const url = new URL(input);
+      if (url.pathname.includes("/search/")) {
+        return Response.json({ results: [{ id: 1, title: identity.title }] });
+      }
+      if (url.pathname.endsWith("/translations")) {
+        return Response.json({
+          id: 1,
+          translations: [
+            {
+              iso_639_1: "uk",
+              iso_3166_1: "UA",
+              data: { title: identity.title },
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/alternative_titles")) {
+        return Response.json({ id: 1, titles: [] });
+      }
+      return Response.json({
+        id: 1,
+        title: identity.title,
+        original_language: "uk",
+      });
+    }),
+    null,
+  );
+});
+
+test("does not use popularity to guess a verified English identity", async () => {
+  const matches = [
+    { id: 1, title: "Dune", release_date: "2021-01-01", popularity: 200 },
+    { id: 2, title: "Dune", release_date: "2021-01-02", popularity: 1 },
+  ];
+  assert.equal(
+    await resolveTmdbEnglishTitle(movie, "test-token", mockSearch(matches)),
+    null,
+  );
+});
+
 test("deduplicates translated matches but refuses different ambiguous titles", async () => {
   const identity = { title: "Дюна", releaseYear: null, mediaType: "MOVIE" };
   const result = (id) => ({
@@ -111,6 +215,7 @@ test("deduplicates translated matches but refuses different ambiguous titles", a
     release_date: "2021-09-15",
     poster_path: "/cover.jpg",
   });
+
   assert.equal(
     await findTmdbPoster(identity, "test-token", mockSearch([result(123)])),
     "https://image.tmdb.org/t/p/w500/cover.jpg",
@@ -131,6 +236,143 @@ test("deduplicates translated matches but refuses different ambiguous titles", a
     ),
     /HTTP 503/,
   );
+});
+
+test("includes alternative-title matches alongside direct localized matches", async () => {
+  const identity = { title: "Тест", releaseYear: 2024, mediaType: "MOVIE" };
+  const candidates = await findTmdbCandidates(
+    identity,
+    "test-token",
+    async (input) => {
+      const url = new URL(input);
+      if (url.pathname.endsWith("/alternative_titles")) {
+        return Response.json({ id: 2, titles: [{ title: "Тест" }] });
+      }
+      return Response.json({
+        results: [
+          { id: 1, title: "Тест", release_date: "2025-01-01" },
+          { id: 2, title: "Other", release_date: "1990-01-01" },
+        ],
+      });
+    },
+  );
+  assert.deepEqual(
+    candidates.map((candidate) => candidate.tmdbId),
+    [1, 2],
+  );
+});
+
+test("matches the screenshot's Ukrainian alternative title to the movie's poster and details", async () => {
+  const identity = {
+    title: "Джулі і Джулія",
+    releaseYear: 2009,
+    mediaType: "MOVIE",
+  };
+  const calls = [];
+  const request = async (url, options) => {
+    calls.push(String(url));
+    assert.equal(options.headers.Authorization, "Bearer test-token");
+    if (String(url).endsWith("/alternative_titles")) {
+      const id = Number(String(url).split("/").at(-2));
+      return Response.json({
+        id,
+        titles:
+          id === 24803 ? [{ title: "Джулі і Джулія", iso_3166_1: "UA" }] : [],
+      });
+    }
+    if (String(url).includes("append_to_response")) {
+      return Response.json({ ...detailsResponse, id: 24803 });
+    }
+    return Response.json({
+      results: [
+        {
+          id: 24803,
+          title:
+            url.searchParams.get("language") === "uk-UA"
+              ? "Джулі та Джулія"
+              : "Julie & Julia",
+          original_title: "Julie & Julia",
+          release_date: "2009-08-07",
+          poster_path: "/julie.jpg",
+        },
+        {
+          id: 58084,
+          title: "Джулія і Джулія",
+          release_date: "1988-02-05",
+          poster_path: "/different.jpg",
+        },
+      ],
+    });
+  };
+  const details = await findTmdbDetails(identity, "test-token", request);
+  assert.equal(details.posterUrl, "https://image.tmdb.org/t/p/w500/julie.jpg");
+  assert.equal(details.synopsis, "A story from the provider.");
+  assert.deepEqual(
+    calls.filter((url) => url.endsWith("/alternative_titles")),
+    [
+      "https://api.themoviedb.org/3/movie/24803/alternative_titles",
+      "https://api.themoviedb.org/3/movie/58084/alternative_titles",
+    ],
+  );
+});
+
+test("checks TV alternative titles without guessing between ambiguous matches", async () => {
+  const identity = {
+    title: "Русское название",
+    releaseYear: null,
+    mediaType: "TV_SHOW",
+  };
+  const show = (id) => ({
+    id,
+    name: `Show ${id}`,
+    first_air_date: "2020-01-01",
+    poster_path: `/show${id}.jpg`,
+  });
+  const request = (ambiguous) => async (url) => {
+    if (String(url).endsWith("/alternative_titles")) {
+      const id = Number(String(url).split("/").at(-2));
+      return Response.json({
+        id,
+        results: [
+          { title: id === 1 || ambiguous ? identity.title : "Another title" },
+        ],
+      });
+    }
+    return Response.json({ results: [show(1), show(2)] });
+  };
+  assert.equal(
+    await findTmdbPoster(identity, "test-token", request(false)),
+    "https://image.tmdb.org/t/p/w500/show1.jpg",
+  );
+  assert.equal(
+    await findTmdbPoster(identity, "test-token", request(true)),
+    null,
+  );
+});
+
+test("reports invalid or failed alternative-title responses", async () => {
+  const identity = {
+    title: "Джулі і Джулія",
+    releaseYear: 2009,
+    mediaType: "MOVIE",
+  };
+  for (const alternateResponse of [
+    () => new Response(null, { status: 503 }),
+    () => Response.json({ id: 2, titles: [] }),
+    () => Response.json({ id: 1 }),
+  ]) {
+    await assert.rejects(
+      findTmdbPoster(identity, "test-token", async (url) =>
+        String(url).endsWith("/alternative_titles")
+          ? alternateResponse()
+          : Response.json({
+              results: [
+                { id: 1, title: "Julie & Julia", release_date: "2009-08-07" },
+              ],
+            }),
+      ),
+    );
+  }
 });
 
 test("does not guess between ambiguous titles or use unrelated posters", async () => {
@@ -167,7 +409,7 @@ test("does not guess between ambiguous titles or use unrelated posters", async (
   );
 });
 
-test("chooses a clearly more popular exact match in the specified year", async () => {
+test("does not use popularity to choose between same-name movies", async () => {
   const matches = [
     {
       title: "Dune",
@@ -190,7 +432,7 @@ test("chooses a clearly more popular exact match in the specified year", async (
   ];
   assert.equal(
     await findTmdbPoster(movie, "test-token", mockSearch(matches)),
-    "https://image.tmdb.org/t/p/w500/major.jpg",
+    null,
   );
   assert.equal(
     await findTmdbPoster(

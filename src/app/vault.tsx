@@ -15,6 +15,11 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { watchMovieCollection } from "@/lib/movie-collection-refresh";
 import { type Movie, matchesMovieFilters } from "@/lib/movie-filters";
+import {
+  type MovieChoice,
+  movieChoiceDetailsUrl,
+  movieImportMessage,
+} from "@/lib/movie-import";
 import type { StreamingAvailability } from "@/lib/streaming-availability";
 import type { TmdbDetails } from "@/lib/tmdb";
 import { logOut } from "./auth-actions";
@@ -41,7 +46,11 @@ const streamingSources = [
 
 type UploadResult = {
   name: string;
-  status: "added" | "other" | "failed";
+  status: "added" | "existing" | "choose" | "other" | "failed";
+  titles?: string[];
+  existing?: string[];
+  rejected?: string[];
+  choices?: MovieChoice[];
   error?: string;
 };
 
@@ -66,11 +75,55 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
   const [dragging, setDragging] = useState(false);
   const [uploadResults, setUploadResults] = useState<UploadResult[]>([]);
   const [uploadError, setUploadError] = useState("");
+  const [choices, setChoices] = useState<MovieChoice[]>([]);
+  const [choicesError, setChoicesError] = useState("");
+  const [choosing, setChoosing] = useState("");
   const [addedByName, setAddedByName] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const refreshMovies = useRef<(() => void) | null>(null);
   const completedPreviews = useRef(new Set<string>());
   const completedAvailability = useRef(new Set<string>());
+  const choicesVersion = useRef(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let requestNumber = 0;
+    async function loadChoices() {
+      const requestId = ++requestNumber;
+      const version = choicesVersion.current;
+      try {
+        const response = await fetch("/api/movie-choices", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data: { choices?: MovieChoice[]; error?: string } =
+          await response.json();
+        if (!response.ok || !data.choices)
+          throw new Error(data.error || "Could not load movie choices.");
+        if (
+          !controller.signal.aborted &&
+          requestId === requestNumber &&
+          version === choicesVersion.current
+        ) {
+          setChoices(data.choices);
+          setChoicesError("");
+        }
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setChoicesError(
+            error instanceof Error
+              ? error.message
+              : "Could not load movie choices.",
+          );
+      }
+    }
+    void loadChoices();
+    const timer = window.setInterval(() => void loadChoices(), 15000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     const watcher = watchMovieCollection(
@@ -302,6 +355,11 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
         }
       }
       setUploadResults(results);
+      const newChoices = results.flatMap((result) => result.choices ?? []);
+      if (newChoices.length) {
+        choicesVersion.current++;
+        setChoices((current) => [...current, ...newChoices]);
+      }
       if (results.some((result) => result.status === "added")) {
         refreshMovies.current?.();
       }
@@ -313,6 +371,42 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
       );
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function chooseMovie(choiceId: string, tmdbId: number) {
+    setChoosing(choiceId);
+    setChoicesError("");
+    try {
+      const response = await fetch("/api/movie-choices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ choiceId, tmdbId }),
+      });
+      const data: { status?: string; title?: string; error?: string } =
+        await response.json();
+      if (
+        !response.ok ||
+        !data.title ||
+        !["added", "existing"].includes(data.status ?? "")
+      )
+        throw new Error(data.error || "Could not save movie choice.");
+      choicesVersion.current++;
+      setChoices((current) =>
+        current.filter((choice) => choice.id !== choiceId),
+      );
+      setAddedByName(
+        data.status === "added"
+          ? `${data.title} added.`
+          : `${data.title} is already on the shelf.`,
+      );
+      refreshMovies.current?.();
+    } catch (error) {
+      setChoicesError(
+        error instanceof Error ? error.message : "Could not save movie choice.",
+      );
+    } finally {
+      setChoosing("");
     }
   }
 
@@ -450,14 +544,86 @@ export default function Vault({ authEnabled }: { authEnabled: boolean }) {
                 }
               >
                 <strong>{result.name}:</strong>{" "}
-                {result.status === "added"
-                  ? `Added to your vault.${search || selectedGenres.length > 0 || selectedSources.length > 0 || mediaType || availableOnly || filter === "watched" ? " Clear search and filters if it is not visible." : ""}`
+                {result.status === "added" ||
+                result.status === "existing" ||
+                result.status === "choose"
+                  ? `${[
+                      movieImportMessage(
+                        result.titles ?? [],
+                        result.existing ?? [],
+                        result.rejected ?? [],
+                      ),
+                      result.choices?.length
+                        ? "Choose the matching title below"
+                        : "",
+                      search ||
+                      selectedGenres.length > 0 ||
+                      selectedSources.length > 0 ||
+                      mediaType ||
+                      availableOnly ||
+                      filter === "watched"
+                        ? "Clear search and filters if items are not visible"
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(". ")}.`
                   : result.status === "other"
                     ? "No movie or TV show was recognized."
                     : result.error || "Processing failed. Please try again."}
               </p>
             ))}
           </output>
+        )}
+        {(choices.length > 0 || choicesError) && (
+          <section aria-label="Choose matching movies">
+            {choicesError && <p role="alert">{choicesError}</p>}
+            {choices.map((choice) => (
+              <div key={choice.id} className="title-entry">
+                <strong>Choose the matching title for: {choice.title}</strong>
+                <ul className="title-search-results">
+                  {choice.candidates.map((candidate) => (
+                    <li key={`${candidate.mediaType}-${candidate.tmdbId}`}>
+                      <button
+                        type="button"
+                        className="title-search-result"
+                        disabled={Boolean(choosing)}
+                        onClick={() =>
+                          void chooseMovie(choice.id, candidate.tmdbId)
+                        }
+                      >
+                        {candidate.posterUrl ? (
+                          <Image
+                            src={candidate.posterUrl}
+                            alt=""
+                            width={50}
+                            height={75}
+                          />
+                        ) : (
+                          <Film size={28} aria-hidden="true" />
+                        )}
+                        <span>
+                          <strong>{candidate.title}</strong>
+                          <span>
+                            {candidate.releaseYear ?? "Year unknown"} ·{" "}
+                            {candidate.mediaType === "MOVIE"
+                              ? "Movie"
+                              : "Series"}
+                          </span>
+                        </span>
+                      </button>
+                      <a
+                        href={movieChoiceDetailsUrl(candidate)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        View TMDB details
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
         )}
 
         <section className="library">

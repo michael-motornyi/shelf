@@ -9,11 +9,18 @@ export const MovieExtractionSchema = z.object({
 
 export type MovieExtraction = z.infer<typeof MovieExtractionSchema>;
 
-export async function movieParser(imageUrl: string): Promise<MovieExtraction> {
-  return askVision(
-    "Identify the primary movie or TV show in the screenshot, ignoring device UI. Return JSON with only title, releaseYear (integer or null if unknown), and mediaType (MOVIE or TV_SHOW).",
+const MovieExtractionsSchema = z.object({
+  items: z.array(MovieExtractionSchema).min(1),
+});
+
+export async function movieParser(
+  imageUrl: string,
+): Promise<MovieExtraction[]> {
+  const result = await askVision(
+    "Identify every distinct movie or TV show in the screenshot, including all entries in a list. Use titles in captions or descriptions, including Ukrainian and Russian text; ignore unrelated device UI and dialogue subtitles. Different translations of the same title are one entry, not separate movies. For each entry, use its English title when shown or known; otherwise use the title shown, without guessing. Return JSON with an items array; each item has title, releaseYear (integer or null if unknown), and mediaType (MOVIE or TV_SHOW).",
     imageUrl,
-    MovieExtractionSchema,
+    MovieExtractionsSchema,
     "movie_extraction",
   );
+  return result.items;
 }
