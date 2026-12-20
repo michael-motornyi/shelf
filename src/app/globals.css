@@ -1874,6 +1874,20 @@ main {
   gap: 9px;
 }
 
+.tv-card-rating {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: #fff;
+  background: rgba(10, 12, 16, 0.88);
+  font-size: 14px;
+}
+
 .tv-card-genre {
   min-width: 0;
   max-width: 45%;
@@ -2158,6 +2172,11 @@ main {
   color: #bac3ce;
   font-size: 17px;
   line-height: 1.5;
+}
+
+.tv-detail-message.tv-error {
+  color: #ffb1a9;
+  font-style: italic;
 }
 
 .tv-details-page .streaming-badges {

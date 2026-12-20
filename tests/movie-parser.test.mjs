@@ -218,3 +218,109 @@ test("asks for a choice when matching names have different release years", async
     [1, 2],
   );
 });
+
+test("uses a visible year only to resolve a unique matching title", async () => {
+  process.env.VISION_API_KEY = "test";
+  process.env.TMDB_READ_ACCESS_TOKEN = "test-token";
+  const scenarios = [
+    { title: "Дюна", year: 2021, years: [1984, 2021], expected: 2 },
+    {
+      title: "The Show",
+      year: 2018,
+      years: [1990, 2018],
+      type: "TV_SHOW",
+      expected: 2,
+    },
+    { title: "Dune", year: null, years: [1984, 2021], expected: null },
+    { title: "Dune", year: 2021, years: [2021, 2021], expected: null },
+    { title: "Dune", year: 2020, years: [1984, 2021], expected: null },
+    { title: "Dune", year: 2020, years: [2021], expected: 1 },
+    {
+      title: "Dune",
+      year: 2021,
+      years: [1984, 2021],
+      expected: "unverified",
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const type = scenario.type ?? "MOVIE";
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(input);
+      if (url.hostname !== "api.themoviedb.org") {
+        const request = JSON.parse(init.body);
+        return visionResponse(
+          request.response_format.json_schema.name ===
+            "screenshot_classification"
+            ? { category: "MOVIE", confidence: 1 }
+            : {
+                items: [
+                  {
+                    title: scenario.title,
+                    releaseYear: scenario.year,
+                    mediaType: type,
+                  },
+                ],
+              },
+        );
+      }
+      if (url.pathname.includes("/search/")) {
+        return Response.json({
+          results: scenario.years.map((year, index) => ({
+            id: index + 1,
+            title: scenario.title,
+            name: scenario.title,
+            release_date: `${year}-01-01`,
+            first_air_date: `${year}-01-01`,
+          })),
+        });
+      }
+      const id = Number(url.pathname.split("/")[3]);
+      if (url.pathname.endsWith("/translations")) {
+        return Response.json({
+          id,
+          translations:
+            scenario.expected === "unverified"
+              ? []
+              : [
+                  {
+                    iso_639_1: "en",
+                    iso_3166_1: "US",
+                    data: { title: "English title", name: "English title" },
+                  },
+                ],
+        });
+      }
+      if (url.pathname.endsWith("/alternative_titles")) {
+        return Response.json({ id, titles: [], results: [] });
+      }
+      return Response.json({
+        id,
+        title: scenario.title,
+        name: scenario.title,
+        original_language: "uk",
+      });
+    };
+
+    const parsed = await parseScreenshot("data:image/png;base64,AA==");
+    if (typeof scenario.expected === "number") {
+      assert.deepEqual(
+        parsed.items.map((item) => item.tmdbId),
+        [scenario.expected],
+      );
+      assert.deepEqual(parsed.ambiguous, []);
+      assert.deepEqual(parsed.rejected, []);
+    } else if (scenario.expected === "unverified") {
+      assert.deepEqual(parsed.items, []);
+      assert.deepEqual(parsed.ambiguous, []);
+      assert.deepEqual(parsed.rejected, [scenario.title]);
+    } else {
+      assert.deepEqual(parsed.items, []);
+      assert.deepEqual(
+        parsed.ambiguous[0].candidates.map((item) => item.tmdbId),
+        scenario.years.map((_, index) => index + 1),
+      );
+      assert.deepEqual(parsed.rejected, []);
+    }
+  }
+});

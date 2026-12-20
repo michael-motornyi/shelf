@@ -41,9 +41,12 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 ## Android TV interface
 
 Open `/tv` to use the collection's TV-focused interface. It has a large-screen
-poster grid, on-demand title search, multi-select genre and source-availability
-filters, watched-status filters, title details, and watched controls. Available
-TMDB trailers play full-screen and can be closed with Back or Escape.
+poster grid with available TMDB ratings, on-demand title search, multi-select
+genre and source-availability filters, watched-status filters, title details,
+and watched controls. Sort by last added (default), highest rating, name A-Z,
+or newest release year. Titles without a rating or year sort last in those
+categories. Available TMDB trailers play full-screen and can be closed with Back
+or Escape.
 The interface supports directional buttons, Select/Enter, and Back/Escape.
 Press Back or Escape to leave title details. It uses the same server,
 authentication, and collection as the regular web shelf.
@@ -52,7 +55,8 @@ Forward and reloading the URL are supported. A removed title shows an explicit
 notice and a way back to the collection.
 The TV detail page fills the screen; the poster fills its panel and may be
 cropped. Watched and delete controls appear beside the title, with the trailer
-and sources above the cast. Deletion requires
+and sources above the cast. Detail and provider errors appear below the cast in
+red italics. Deletion requires
 confirmation. The trailer is initially focused when available; otherwise focus
 starts on the watched control. Its Netflix badge
 looks up an exact Netflix title ID using the matched TMDB ID and Wikidata; when
@@ -253,9 +257,10 @@ WebP, or GIF images up to 20 MiB each. The upload area
 shows whether each image was added, was not recognized as a movie or TV show,
 or failed. Screenshots containing multiple distinct movies or series add each
 title separately. TMDB verifies an English title and identity before saving;
-unmatched titles are reported and not added. When names match several titles,
-choose the correct one in the app or via Telegram buttons. Release years are
-shown to help you choose but are not used to filter matches. The app skips titles
+unmatched titles are reported and not added. When several titles match a name,
+a year visible in the screenshot selects a unique match automatically. If it
+doesn't identify one match, choose the correct title in the app or via Telegram
+buttons. A year mismatch alone never rejects a name match. The app skips titles
 already on the shelf, including known translations. Existing records are not
 renamed or removed. Deleting one title preserves the shared screenshot until
 its last title is removed. Previously failed or unrecognized uploads must be

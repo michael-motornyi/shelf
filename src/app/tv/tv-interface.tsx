@@ -8,6 +8,7 @@ import {
   Play,
   Radio,
   Search,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -32,8 +33,11 @@ import { StreamingBadges } from "../streaming-badges";
 import {
   type CatalogInfo,
   type CatalogState,
+  catalogDetails,
   emptyCatalogInfo,
   ensureCatalogEntry,
+  sortTvMovies,
+  type TvSort,
 } from "./tv-catalog";
 import { tvMovieId, tvMoviePath } from "./tv-navigation";
 
@@ -71,6 +75,13 @@ const filters = [
 
 type MovieFilter = (typeof filters)[number]["value"];
 
+const sortOptions: { value: TvSort; label: string }[] = [
+  { value: "recent", label: "Last added" },
+  { value: "rating", label: "Rating" },
+  { value: "name", label: "Name" },
+  { value: "year", label: "Year" },
+];
+
 export default function TvInterface({
   authEnabled,
   initialMovieId,
@@ -90,6 +101,7 @@ export default function TvInterface({
   const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
   const [mediaType, setMediaType] = useState("");
   const [availableOnly, setAvailableOnly] = useState(false);
+  const [sort, setSort] = useState<TvSort>("recent");
   const [routeMovieId, setRouteMovieId] = useState<string | null>(
     initialMovieId ?? null,
   );
@@ -129,6 +141,7 @@ export default function TvInterface({
   const searchInput = useRef<HTMLInputElement>(null);
   const genreDetails = useRef<HTMLDetailsElement>(null);
   const typeDetails = useRef<HTMLDetailsElement>(null);
+  const sortDetails = useRef<HTMLDetailsElement>(null);
   const filterToggle = useRef<HTMLButtonElement>(null);
   const catalogRequests = useRef(new Set<string>());
   const completedSourceChecks = useRef(new Set<string>());
@@ -161,17 +174,21 @@ export default function TvInterface({
   }, [catalog, filter, mediaType, movies, search, selectedGenres]);
   const visibleMovies = useMemo(
     () =>
-      availableOnly
-        ? matchingMovies.filter((movie) =>
-            [
-              catalog[movie.id]?.netflix,
-              catalog[movie.id]?.filmix,
-              catalog[movie.id]?.uaflix,
-              catalog[movie.id]?.megogo,
-            ].some((source) => source?.status === "available"),
-          )
-        : matchingMovies,
-    [availableOnly, catalog, matchingMovies],
+      sortTvMovies(
+        availableOnly
+          ? matchingMovies.filter((movie) =>
+              [
+                catalog[movie.id]?.netflix,
+                catalog[movie.id]?.filmix,
+                catalog[movie.id]?.uaflix,
+                catalog[movie.id]?.megogo,
+              ].some((source) => source?.status === "available"),
+            )
+          : matchingMovies,
+        catalog,
+        sort,
+      ),
+    [availableOnly, catalog, matchingMovies, sort],
   );
   const genreLoading = movies.some(
     (movie) =>
@@ -210,7 +227,11 @@ export default function TvInterface({
   useEffect(() => {
     function closeFiltersOutside(event: Event) {
       if (!(event.target instanceof Node)) return;
-      for (const details of [genreDetails.current, typeDetails.current]) {
+      for (const details of [
+        genreDetails.current,
+        typeDetails.current,
+        sortDetails.current,
+      ]) {
         if (details?.open && !details.contains(event.target)) {
           details.open = false;
         }
@@ -318,13 +339,7 @@ export default function TvInterface({
         if (!response.ok || data.details === undefined) {
           throw new Error(data.error || "Could not load title genres.");
         }
-        updateCatalog(setCatalog, movie.id, {
-          genreStatus: "ready",
-          genres: data.details?.genres ?? [],
-          netflix: data.details?.netflixAvailable
-            ? { status: "available" }
-            : { status: "not_found" },
-        });
+        updateCatalog(setCatalog, movie.id, catalogDetails(data.details));
       } catch (error) {
         if (!controller.signal.aborted) {
           const message =
@@ -744,6 +759,13 @@ export default function TvInterface({
         return;
       }
 
+      if (isBack && sortDetails.current?.open) {
+        event.preventDefault();
+        sortDetails.current.open = false;
+        sortDetails.current.querySelector("summary")?.focus();
+        return;
+      }
+
       if (
         isBack &&
         searchOpen &&
@@ -788,14 +810,15 @@ export default function TvInterface({
         return;
       }
 
-      const genreMenu = genreDetails.current;
+      const activeMenu = [genreDetails.current, sortDetails.current].find(
+        (menu) => menu?.open && menu.contains(target),
+      );
       if (
-        genreMenu?.open &&
-        genreMenu.contains(target) &&
+        activeMenu &&
         (event.key === "ArrowDown" || event.key === "ArrowUp")
       ) {
         const options = Array.from(
-          genreMenu.querySelectorAll<HTMLElement>(
+          activeMenu.querySelectorAll<HTMLElement>(
             ".tv-focusable:not(:disabled)",
           ),
         );
@@ -965,6 +988,37 @@ export default function TvInterface({
               </h1>
             </div>
             <div className="tv-header-actions">
+              <details ref={sortDetails} className="tv-genre-select">
+                <summary
+                  className="tv-focusable"
+                  aria-label={`Sort by: ${sortOptions.find((option) => option.value === sort)?.label}`}
+                >
+                  <span>
+                    Sort:{" "}
+                    {sortOptions.find((option) => option.value === sort)?.label}
+                  </span>
+                  <ChevronDown size={18} aria-hidden="true" />
+                </summary>
+                <div className="tv-genre-menu">
+                  {sortOptions.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className="tv-type-option tv-focusable"
+                      aria-pressed={sort === option.value}
+                      onClick={() => {
+                        setSort(option.value);
+                        if (sortDetails.current) {
+                          sortDetails.current.open = false;
+                          sortDetails.current.querySelector("summary")?.focus();
+                        }
+                      }}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </details>
               <details ref={typeDetails} className="tv-genre-select">
                 <summary
                   className="tv-focusable"
@@ -1126,7 +1180,17 @@ export default function TvInterface({
 
           <main className="tv-main">
             {genreLoading && movies.length > 0 && (
-              <output className="tv-filter-status">Loading genres...</output>
+              <output className="tv-filter-status">
+                {sort === "rating"
+                  ? "Loading ratings and genres..."
+                  : "Loading genres..."}
+              </output>
+            )}
+            {sort === "rating" && genreUnavailable && (
+              <p className="tv-filter-status tv-error" role="alert">
+                Ratings could not be loaded for some titles; they are listed
+                last.
+              </p>
             )}
             {selectedGenres.length > 0 && genreUnavailable && (
               <p className="tv-filter-status tv-error" role="alert">
@@ -1172,16 +1236,17 @@ export default function TvInterface({
               <section className="tv-grid" aria-label="Titles">
                 {visibleMovies.map((movie) => {
                   const mainGenre = catalog[movie.id]?.genres[0];
+                  const rating = catalog[movie.id]?.rating;
                   return (
                     <button
                       key={movie.id}
                       type="button"
                       className="tv-card tv-focusable"
                       data-tv-movie-id={movie.id}
-                      aria-label={`${movie.title}${movie.releaseYear ? `, ${movie.releaseYear}` : ""}${mainGenre ? `, ${mainGenre}` : ""}${movie.watched ? ", watched" : ""}`}
+                      aria-label={`${movie.title}${movie.releaseYear ? `, ${movie.releaseYear}` : ""}${mainGenre ? `, ${mainGenre}` : ""}${movie.watched ? ", watched" : ""}${rating != null ? `, TMDB rating ${rating.toFixed(1)} out of 10` : ""}`}
                       onClick={() => openMovie(movie)}
                     >
-                      <TvPoster movie={movie} />
+                      <TvPoster movie={movie} rating={rating} />
                       <span className="tv-card-title">{movie.title}</span>
                       <span className="tv-card-meta">
                         <span className="tv-card-meta-details">
@@ -1278,30 +1343,10 @@ export default function TvInterface({
                     detailsState.details.directors.length > 0 &&
                     ` · ${detailsState.details.directors.join(", ")}`}
                 </p>
-                {refreshError && (
-                  <p className="tv-detail-message tv-error" role="alert">
-                    {refreshError}
-                  </p>
-                )}
-                {netflixLink?.error && (
-                  <output className="tv-detail-message">
-                    Netflix title lookup failed. Netflix search will be used.
-                  </output>
-                )}
-                {megogo?.status === "unavailable" && (
-                  <p className="tv-detail-message tv-error" role="alert">
-                    {megogo.message}
-                  </p>
-                )}
                 {detailsState.status === "loading" && (
                   <output className="tv-detail-message">
                     Loading title details...
                   </output>
-                )}
-                {detailsState.status === "unavailable" && (
-                  <p className="tv-detail-message tv-error" role="alert">
-                    {detailsState.message}
-                  </p>
                 )}
                 {detailsState.status === "ready" &&
                   (detailsState.details ? (
@@ -1356,13 +1401,44 @@ export default function TvInterface({
                     linked
                   />
                 </div>
+                {detailsState.status === "ready" && detailsState.details && (
+                  <TvCast cast={detailsState.details.cast} />
+                )}
+                {refreshError && (
+                  <p className="tv-detail-message tv-error" role="alert">
+                    {refreshError}
+                  </p>
+                )}
+                {netflixLink?.error && (
+                  <p className="tv-detail-message tv-error" role="alert">
+                    Netflix title lookup failed. Netflix search will be used.
+                  </p>
+                )}
+                {[
+                  { provider: "megogo", availability: megogo },
+                  { provider: "uaflix", availability: uaflix },
+                  { provider: "filmix", availability: filmix },
+                ].map(
+                  ({ provider, availability }) =>
+                    availability?.status === "unavailable" && (
+                      <p
+                        key={provider}
+                        className="tv-detail-message tv-error"
+                        role="alert"
+                      >
+                        {availability.message}
+                      </p>
+                    ),
+                )}
+                {detailsState.status === "unavailable" && (
+                  <p className="tv-detail-message tv-error" role="alert">
+                    {detailsState.message}
+                  </p>
+                )}
                 {actionError && !confirmingDelete && (
                   <p className="tv-detail-message tv-error" role="alert">
                     {actionError}
                   </p>
-                )}
-                {detailsState.status === "ready" && detailsState.details && (
-                  <TvCast cast={detailsState.details.cast} />
                 )}
               </div>
             </>
@@ -1468,7 +1544,7 @@ export default function TvInterface({
   );
 }
 
-function TvPoster({ movie }: { movie: Movie }) {
+function TvPoster({ movie, rating }: { movie: Movie; rating?: number | null }) {
   const poster = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<PosterState>({ status: "loading" });
   const [imageFailed, setImageFailed] = useState(false);
@@ -1536,6 +1612,12 @@ function TvPoster({ movie }: { movie: Movie }) {
           ) : (
             <Film size={34} aria-hidden="true" />
           )}
+        </span>
+      )}
+      {rating != null && (
+        <span className="tv-card-rating" aria-hidden="true">
+          <Star size={14} />
+          {rating.toFixed(1)}
         </span>
       )}
     </div>

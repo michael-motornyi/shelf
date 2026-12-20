@@ -33,7 +33,14 @@ export async function parseScreenshot(imageUrl: string): Promise<ParsedResult> {
       "TMDB_READ_ACCESS_TOKEN is required to verify English titles.",
     );
   const candidates = await Promise.all(
-    extracted.map((item) => findTmdbCandidates(item, token)),
+    extracted.map(async (item) => {
+      const matches = await findTmdbCandidates(item, token);
+      if (matches.length <= 1 || item.releaseYear === null) return matches;
+      const yearMatches = matches.filter(
+        (match) => match.releaseYear === item.releaseYear,
+      );
+      return yearMatches.length === 1 ? yearMatches : matches;
+    }),
   );
   const resolved = await Promise.all(
     extracted.map((item, index) =>
